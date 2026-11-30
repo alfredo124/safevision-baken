@@ -85,7 +85,8 @@ def performance_summary() -> dict:
     import os
     from app.modules.ai_vision import performance
     return {**performance.profile(), 'max_fps': max_processing_fps(),
-            'manual': bool(os.environ.get('SAFEVISION_MAX_FPS')), 'imgsz': _image_size_from_env()}
+            'manual': bool(os.environ.get('SAFEVISION_MAX_FPS')), 'imgsz': _image_size_from_env(),
+            'preparacion': video_processor.estado_preparacion()}
 
 def _analysis_slots_from_env() -> int:
     """Análisis simultáneos al arrancar, hasta que se mide el equipo al iniciar la primera práctica
@@ -275,6 +276,10 @@ class VideoStreamProcessor:
         self._pipeline_factory = pipeline_factory
         self._equipment_detector = None
         self._model_lock = threading.Lock()
+        # Preparación del análisis (modelos + medición del equipo): ~1 min en un PC lento. Se hace una vez,
+        # en segundo plano al arrancar; quien llegue mientras tanto (p. ej. Iniciar práctica) espera a esa.
+        self._prepare_lock = threading.Lock()
+        self._preparacion = {'listo': False, 'etapa': None, 'desde': None, 'segundos': None, 'error': None}
         self._snapshot_leases: dict[int, list] = {}  # camera_id -> [token, último uso]
         self._lease_thread: threading.Thread | None = None
 
@@ -288,23 +293,67 @@ class VideoStreamProcessor:
                 self._equipment_detector = EquipmentDetector(self.model_path)
             return self._equipment_detector
 
+    def _crear_pipeline(self):
+        from app.core import config
+        from app.modules.ai_vision.detectors import DetectorPipeline, PersonTracker
+        return DetectorPipeline(self.equipment_detector, PersonTracker(self.pose_model_path), self.image_size,
+                                person_imgsz=config.personas_imgsz())
+
+    def preparar(self) -> None:
+        """Carga los modelos y mide el equipo (una sola vez por proceso). Si otra llamada ya está preparando,
+        espera a que termine en vez de repetir la medición."""
+        if self._pipeline_factory or self._preparacion['listo']:
+            return
+        with self._prepare_lock:
+            if self._preparacion['listo']:
+                return
+            from app.modules.ai_vision import performance
+            inicio = time.monotonic()
+            logger.warning('Preparando el análisis (modelos y medición del equipo)...')
+            self._preparacion.update(desde=time.time(), error=None)
+            try:
+                self._preparacion['etapa'] = 'cargando el modelo de EPP'
+                _ = self.equipment_detector
+                self._preparacion['etapa'] = 'midiendo el equipo'
+                performance.measure(self._crear_pipeline())  # ajusta el límite de análisis a este equipo
+                self._preparacion['etapa'] = 'decidiendo cuántas cámaras se analizan a la vez'
+                plan = performance.plan_analysis(self._crear_pipeline, prepare=self.equipment_detector.ensure_copies)
+                self.equipment_detector.ensure_copies(plan['analysis_slots'])
+                self.turns.set_slots(plan['analysis_slots'])
+                self._preparacion['etapa'] = 'cargando el reconocimiento facial'
+                try:
+                    from app.modules.ai_vision import rostros
+                    rostros.servicio_rostros.disponible()
+                except Exception:  # noqa: BLE001  sin rostros, el control de EPP sigue igual
+                    logger.exception('No se pudieron cargar los modelos de rostro.')
+            except Exception as error:
+                self._preparacion.update(etapa=None, error=str(error)[:200])
+                raise
+            self._preparacion.update(listo=True, etapa=None, segundos=round(time.monotonic() - inicio, 1))
+            # Como advertencia para que se vea en la ventana del servidor (el log no muestra INFO).
+            logger.warning('Análisis listo en %.1f s: Iniciar práctica ya responde al instante.', self._preparacion['segundos'])
+
+    def preparar_en_segundo_plano(self) -> None:
+        """Al arrancar el servidor: así Iniciar práctica responde al instante."""
+        def trabajo():
+            try:
+                self.preparar()
+            except Exception:  # noqa: BLE001  se reintenta al iniciar la primera práctica
+                logger.exception('No se pudo preparar el análisis al arrancar.')
+        threading.Thread(target=trabajo, daemon=True, name='preparar-analisis').start()
+
+    def estado_preparacion(self) -> dict:
+        datos = dict(self._preparacion)
+        if not datos['listo'] and datos['desde']:
+            datos['transcurridos'] = round(time.time() - datos['desde'])
+        return datos
+
     def _new_pipeline(self):
-        """Detectores (pose + EPP) para una cámara en práctica. La primera vez mide el equipo y decide
-        cuántas cámaras se analizan a la vez (performance.py)."""
+        """Detectores (pose + EPP) para una cámara en práctica. La primera vez prepara el análisis (preparar)."""
         if self._pipeline_factory:
             return self._pipeline_factory()
-        from app.core import config
-        from app.modules.ai_vision import performance
-        from app.modules.ai_vision.detectors import DetectorPipeline, PersonTracker
-        new = lambda: DetectorPipeline(self.equipment_detector, PersonTracker(self.pose_model_path), self.image_size,
-                                       person_imgsz=config.personas_imgsz())
-        pipeline = new()
-        performance.measure(pipeline)  # solo la primera vez: ajusta el límite a este equipo
-        # Solo la primera vez: cuántas cámaras analizan a la vez en este equipo (regla + medición).
-        plan = performance.plan_analysis(new, prepare=self.equipment_detector.ensure_copies)
-        self.equipment_detector.ensure_copies(plan['analysis_slots'])
-        self.turns.set_slots(plan['analysis_slots'])
-        return pipeline
+        self.preparar()
+        return self._crear_pipeline()
 
     def predict_options(self, confidence_threshold):
         """Argumentos de YOLO para una cámara.

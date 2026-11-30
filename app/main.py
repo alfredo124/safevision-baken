@@ -95,6 +95,10 @@ def migrate_camera_schema():
     from app.modules.reglas_lab.inicializacion import reanudar_practicas_en_segundo_plano
     if os.environ.get('SAFEVISION_REANUDAR', '1') != '0':
         reanudar_practicas_en_segundo_plano()
+    # Modelos y medición del equipo (~1 min en un PC lento) en segundo plano: Iniciar práctica responde al instante.
+    if os.environ.get('SAFEVISION_PRECARGAR', '1') != '0':
+        from app.modules.ai_vision.services import video_processor
+        video_processor.preparar_en_segundo_plano()
     latido.iniciar()
     # Telegram: aviso al administrador de las alertas sin validar (no hace nada si Telegram está apagado).
     from app.core import notificaciones
