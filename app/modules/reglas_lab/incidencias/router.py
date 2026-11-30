@@ -16,6 +16,7 @@ from app.modules.auth_db.models import User
 from app.modules.reglas_lab import models
 from app.modules.reglas_lab.comun import as_utc, ensure_workshop_access, get_db, naive_utc
 from app.modules.reglas_lab.incidencias import schemas
+from app.modules.reglas_lab.incidencias.servicio import new_incident_code
 
 router = APIRouter()
 
@@ -85,6 +86,10 @@ def _incident_response(incident, workshop_name: str, camera_name: str, equipment
         'reviewed_at': as_utc(incident.reviewed_at),
         'review_reason': incident.review_reason,
         'action_taken': incident.action_taken,
+        'persona_id': incident.persona_id,
+        'persona_nombre': incident.persona_nombre,
+        'identidad_metodo': incident.identidad_metodo,
+        'similitud': incident.similitud,
         'faults': faults or [],
         **_escalation(incident),
     }
@@ -109,6 +114,8 @@ def list_incidents(
     start: datetime | None = None,
     end: datetime | None = None,
     incident_status: schemas.IncidentStatus | None = Query(None, alias='status'),
+    persona_id: int | None = None,
+    sin_identificar: bool = False,
     limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -117,6 +124,7 @@ def list_incidents(
 
     Periodo: `start`/`end` con zona horaria (la web envía el inicio y el fin del día en su hora local);
     `date_from`/`date_to` son días en UTC y se mantienen por compatibilidad.
+    `persona_id`: solo las faltas de esa persona; `sin_identificar`: solo las que no tienen persona.
     """
     query = (
         db.query(models.Incident, models.Workshop.name, Camera.name, models.SafetyEquipment.name, User.full_name)
@@ -149,6 +157,10 @@ def list_incidents(
         query = query.filter(models.Incident.occurred_at < naive_utc(end))
     if incident_status:
         query = query.filter(models.Incident.status == incident_status)
+    if persona_id is not None:
+        query = query.filter(models.Incident.persona_id == persona_id)
+    elif sin_identificar:
+        query = query.filter(models.Incident.persona_id.is_(None))
 
     rows = query.order_by(models.Incident.occurred_at.desc()).limit(limit).all()
     faults = _faults_by_incident(db, [row[0] for row in rows])
@@ -181,7 +193,7 @@ def create_incident(
 
     from app.modules.reglas_lab.practicas.sesiones import open_session_for
     incident = models.Incident(
-        code=f'INC-{datetime.now(timezone.utc):%Y%m%d}-{uuid4().hex[:8].upper()}',
+        code=new_incident_code(),  # con la fecha local
         workshop_id=workshop.id,
         camera_id=payload.camera_id,
         camera_name=db.query(Camera.name).filter_by(id=payload.camera_id).scalar(),
@@ -200,6 +212,8 @@ def create_incident(
         created_by=current_user.id,
         session_id=getattr(open_session_for(db, workshop.id), 'id', None),  # práctica en curso, si hay
     )
+    from app.modules.reglas_lab.practicas.sesiones import regla_de_practica
+    incident.practice_rule_id = regla_de_practica(db, incident.session_id, incident.equipment_id)
     db.add(incident)
     db.commit()
     db.refresh(incident)
@@ -285,6 +299,49 @@ def review_incident(
     else:
         registrar(db, current_user, 'DESCARTAR_ALERTA', 'incidencias',
                   f'{incident.code} ({incident.title})' + (f': {incident.review_reason}' if incident.review_reason else ''))
+    return _single_incident_response(db, incident, workshop)
+
+
+METODOS_IDENTIDAD = {'rostro': 'rostro', 'posicion': 'posición', 'probable': 'probable', 'manual': 'a mano'}
+
+
+@router.put('/incidents/{incident_id}/persona', response_model=schemas.IncidentResponse)
+def assign_persona(
+    incident_id: int,
+    payload: schemas.IncidentPersona,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Asigna o corrige a mano quién cometió la falta (también en alertas ya validadas: el reconocimiento
+    puede haberse equivocado o no haber visto el rostro). Queda como método 'manual' y en la bitácora, con
+    el nombre anterior y cómo se había identificado."""
+    incident = db.query(models.Incident).filter_by(id=incident_id).first()
+    if not incident:
+        raise HTTPException(status_code=404, detail='Incidencia no encontrada')
+    workshop = db.query(models.Workshop).filter_by(id=incident.workshop_id).first()
+    ensure_workshop_access(workshop, current_user)
+    persona = None
+    if payload.persona_id is not None:
+        persona = db.query(models.Persona).filter_by(id=payload.persona_id, is_active=True).first()
+        allowed = allowed_workshop_ids(current_user)
+        if persona is None or (allowed is not None and not (
+            {persona.workshop_id} | {m.workshop_id for m in db.query(models.PersonaLaboratorio).filter_by(persona_id=persona.id)})
+            & set(allowed)):
+            raise HTTPException(status_code=404, detail='Persona no encontrada')
+    if incident.persona_id == payload.persona_id and (persona is None or incident.identidad_metodo == 'manual'):
+        return _single_incident_response(db, incident, workshop)  # nada que cambiar
+
+    antes = incident.persona_nombre or 'Sin identificar'
+    metodo_antes = METODOS_IDENTIDAD.get(incident.identidad_metodo or '', incident.identidad_metodo)
+    incident.persona_id = persona.id if persona else None
+    incident.persona_nombre = persona.nombres if persona else None
+    incident.identidad_metodo = 'manual' if persona else None
+    incident.similitud = None
+    db.commit()
+    ahora = persona.nombres if persona else 'Sin identificar'
+    registrar(db, current_user, 'ASIGNAR_PERSONA', 'incidencias',
+              f'{incident.code} ({incident.title}): {antes}' + (f' (por {metodo_antes})' if metodo_antes else '')
+              + f' -> {ahora}')
     return _single_incident_response(db, incident, workshop)
 
 

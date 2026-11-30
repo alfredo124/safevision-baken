@@ -2,7 +2,7 @@
 reportes emitidos y verificación contra los datos actuales.
 
 Las URL no cambian: todas cuelgan de /modules/reglas_lab (ver reglas_lab/router.py)."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -109,13 +109,14 @@ def emit_report(payload: schemas.ReportEmit, db: Session = Depends(get_db), curr
     report = build_report(db, payload.start, payload.end, scope)
     now = datetime.now(timezone.utc)
     issued = models.IssuedReport(
-        code=f'RPT-{now:%Y%m%d-%H%M%S}-{uuid4().hex[:4].upper()}',
+        code=f'RPT-{now.astimezone():%Y%m%d-%H%M%S}-{uuid4().hex[:4].upper()}',  # hora local, no UTC
         period_start=payload.start.astimezone(timezone.utc),
         period_end=payload.end.astimezone(timezone.utc),
         workshop_ids=sorted(scope),
         filters=filters,
         responsible=payload.responsible.strip() or None,
         fingerprint=report['fingerprint'],
+        fingerprint_version=report['fingerprint_version'],
         summary={key: report['summary'][key] for key in ('alerts', 'confirmed', 'discarded', 'pending', 'sessions')},
         generated_by=current_user.id,
         generated_by_name=current_user.full_name or current_user.username,
@@ -124,7 +125,8 @@ def emit_report(payload: schemas.ReportEmit, db: Session = Depends(get_db), curr
     db.add(issued)
     db.commit()
     registrar(db, current_user, 'EMITIR_REPORTE', 'reportes',
-              f'{issued.code}: {payload.start:%Y-%m-%d} a {payload.end:%Y-%m-%d}, '
+              f'{issued.code}: {payload.start.astimezone():%Y-%m-%d} a '
+              f'{(payload.end - timedelta(microseconds=1)).astimezone():%Y-%m-%d}, '
               f'{filters["workshop_name"] or filters["campus_name"] or "todos los laboratorios"}')
     return {**report, 'report_id': issued.code, 'generated_at': now, 'filters': filters,
             'generated_by': issued.generated_by_name, 'responsible': issued.responsible, 'issued': True}
@@ -149,5 +151,8 @@ def verify_issued_report(code: str, db: Session = Depends(get_db), current_user=
     if row is None or not _can_see_report(row, current_user):
         raise HTTPException(status_code=404, detail='Reporte no encontrado')
     current = build_report(db, as_utc(row.period_start), as_utc(row.period_end), set(row.workshop_ids or []))
-    return {**_issued_summary(row), 'current_fingerprint': current['fingerprint'],
-            'matches': current['fingerprint'] == row.fingerprint}
+    # Con la versión de huella con que se emitió (los anteriores al 2026-11-29 no incluían personas).
+    version = row.fingerprint_version or 1
+    actual = current['fingerprint'] if version == current['fingerprint_version'] \
+        else current['fingerprints_by_version'].get(version)
+    return {**_issued_summary(row), 'current_fingerprint': actual, 'matches': actual == row.fingerprint}

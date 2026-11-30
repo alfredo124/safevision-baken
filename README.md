@@ -288,6 +288,48 @@ límite de análisis. Si el PC tiene GPU NVIDIA pero PyTorch es el de CPU, el co
   administrador.
 - Para llevar los datos a otro PC, copia `safevison_baken\safevision.db` con el backend detenido. Las cámaras de video
   se encuentran aunque el proyecto esté en otra carpeta, si copias también `videos\cameras\`.
+- `modelos_rostro\`: modelos del reconocimiento facial (ver la sección siguiente).
+- **Sin internet**: `instalar.bat` descarga `yolo11n-pose.pt` y `modelos_rostro\` (con `tools\descargar_modelos.py`,
+  que solo baja lo que falta). Después de instalar, SafeVision no necesita internet. Si instalas sin conexión,
+  copia esos archivos desde un PC donde ya funcione. SafeVision no hace ninguna otra conexión a internet
+  (`app/__init__.py` pone `YOLO_OFFLINE=1`, que evita la comprobación de conexión y las estadísticas de Ultralytics).
+
+### Reconocimiento facial: modelos de rostro
+El registro de personas (página **Personas**) usa dos modelos oficiales de OpenCV, sin entrenar nada. No están en Git
+(SFace pesa ~37 MB). `instalar.bat` los descarga solo del repositorio [opencv_zoo](https://github.com/opencv/opencv_zoo)
+a `safevison_baken\modelos_rostro\`. Para descargarlos aparte (por ejemplo, en una instalación anterior):
+
+```powershell
+python tools\descargar_modelos.py
+```
+
+El script comprueba los tamaños (YuNet ~227 KB, SFace ~37 MB) y rechaza los punteros de Git LFS (archivos de pocos
+bytes que no sirven). Sin estos archivos SafeVision funciona igual, pero la página
+Personas avisa de que el reconocimiento no está disponible.
+
+Parámetros (variables de entorno, valores por defecto en `app/core/config.py`):
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `SAFEVISION_ROSTRO_UMBRAL` | 0.363 | Similitud coseno mínima para reconocer. Más alto = menos confusiones y más "Sin identificar". |
+| `SAFEVISION_ROSTRO_PISO_PX` | 40 | Registro: piso de seguridad; con menos píxeles no queda detalle para reconocer (cámaras de baja resolución). |
+| `SAFEVISION_ROSTRO_PROPORCION_MIN` | 0.10 | Registro: el rostro debe ocupar al menos esta parte del lado corto de la imagen (más lejos = rechazo). No depende de la resolución. |
+| `SAFEVISION_ROSTRO_PROPORCION_MAX` | 0.70 | Registro: como máximo esta parte (más cerca, el rostro se corta y el detector pierde confianza). |
+| `SAFEVISION_ROSTRO_PUNTAJE` | 0.70 | Facilidad de detección: confianza mínima del detector para aceptar una muestra. |
+| `SAFEVISION_ROSTRO_NITIDEZ` | 40 | Nitidez mínima del rostro alineado a 112×112 (no depende de la resolución); menos = borrosa. |
+| `SAFEVISION_ROSTRO_OTRO_RATIO` | 0.6 | Otro rostro impide la muestra solo si es al menos así de ancho que el principal (las caras del fondo no cuentan). |
+| `SAFEVISION_ROSTRO_MIN_PX` | 80 | Práctica y "Probar": ancho mínimo en píxeles para intentar reconocer (SFace necesita detalle). |
+| `SAFEVISION_ROSTRO_MODO_PRUEBA` | 0 | 1 = acepta cualquier muestra con un rostro y guarda lo que diría el filtro normal. Solo para calibrar. |
+| `SAFEVISION_ROSTRO_MUESTRAS` | 5 | Muestras por persona. |
+| `SAFEVISION_ROSTRO_BUSQUEDA_S` | 15 | Segundos buscando a una persona perdida antes de marcarla PERDIDO. |
+| `SAFEVISION_TRACK_BUFFER_S` | 10 | Segundos que el seguimiento conserva a una persona tapada sin cambiarle el número. |
+
+Cada intento de captura (muestras aceptadas y rechazadas, y pruebas de reconocimiento) queda en la tabla
+`lab_rostro_capturas` con su contexto: quién, persona, origen, cámara, tamaño de la imagen, medidas del rostro,
+decisión, motivo y umbrales vigentes. El administrador lo consulta en `GET /modules/reglas_lab/personas/capturas`.
+
+Privacidad: solo se guarda la huella (128 números), nunca la foto. Sin consentimiento no se captura ni se reconoce a
+nadie, y al retirar el consentimiento, desactivar o eliminar a una persona se borran sus huellas.
 
 ## Pruebas automáticas
 Con el `.venv` activado (`.venv\Scripts\activate`):

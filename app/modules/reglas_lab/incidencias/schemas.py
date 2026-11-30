@@ -35,6 +35,11 @@ class IncidentReview(BaseModel):
     reason: str | None = Field(default=None, max_length=300)  # opcional al descartar
 
 
+class IncidentPersona(BaseModel):
+    """Asignar o corregir a mano quién cometió la falta. None = sin identificar."""
+    persona_id: int | None = None
+
+
 class IncidentFaultResponse(BaseModel):
     id: int | None  # None en incidencias anteriores a la agrupación
     equipment_id: str | None
@@ -77,3 +82,8 @@ class IncidentResponse(BaseModel):
     escalated: bool = False  # pendiente más tiempo del permitido: se avisa al administrador
     session_id: int | None = None  # práctica en la que ocurrió (None: anterior a las sesiones)
     session_code: str | None = None
+    # Reconocimiento facial: quién cometió la falta (None = sin identificar) y cómo se supo.
+    persona_id: int | None = None
+    persona_nombre: str | None = None
+    identidad_metodo: str | None = None  # rostro | posicion | probable | manual
+    similitud: float | None = None

@@ -221,6 +221,12 @@ class ViolationEvent:
     rule_code: str | None = None
     # None = el EPP falta; DETAIL_COAT_OPEN / DETAIL_GOGGLES_OFF = está, pero mal puesto.
     detail: str | None = None
+    # Persona registrada reconocida (cumplimiento/identidad.py); None = sin identificar. El método y la
+    # similitud los añade el análisis (services.py), que conoce la identidad completa.
+    persona_id: int | None = None
+    persona_nombre: str | None = None
+    identidad_metodo: str | None = None
+    similitud: float | None = None
 
 
 @dataclass(frozen=True)
@@ -388,17 +394,34 @@ class ComplianceEngine:
         self.rules = [rule for rule in all_rules if rule.model_class]
         # El modelo no puede comprobarlas: nunca generan una infracción.
         self.unsupported_rules = [rule for rule in all_rules if not rule.model_class]
-        self._people: dict[int, _PersonTrack] = {}  # track_id -> memoria de la persona
-        # Alertas recientes por EPP: (instante, track_id, caja). Evita repetir la alerta de una persona.
-        self._recent_events: dict[str, list[tuple[float, int, Box]]] = {}
+        # Memoria de cada persona. Clave: el track_id (int) si no está identificada, o ('persona', id) si
+        # lo está: así una persona que recupera su identidad con otro track_id conserva su ventana, su
+        # estado y si ya se avisó la falta.
+        self._people: dict[object, _PersonTrack] = {}
+        # Alertas recientes por EPP: (instante, track_id, caja, persona_id). Evita repetir la alerta de una persona.
+        self._recent_events: dict[str, list[tuple[float, int, Box, int | None]]] = {}
         self._last_timestamp: float | None = None
 
-    def update(self, frame: FrameObservation) -> ComplianceResult:
-        """Procesa un cuadro: muestra por persona y regla -> ventana -> estado -> posible alerta."""
+    def _memory_key(self, track_id: int, persona_id: int | None) -> object:
+        """Clave de memoria; al identificarse una persona su memoria de track pasa a la de persona."""
+        if persona_id is None:
+            return track_id
+        key = ('persona', persona_id)
+        if key not in self._people and track_id in self._people:
+            self._people[key] = self._people.pop(track_id)
+        return key
+
+    def update(self, frame: FrameObservation, identities: Mapping[int, int] | None = None) -> ComplianceResult:
+        """Procesa un cuadro: muestra por persona y regla -> ventana -> estado -> posible alerta.
+
+        `identities` ({track_id: persona_id}) son las personas reconocidas en este cuadro. Para ellas la
+        memoria y la espera entre alertas van por persona; para las demás, por track_id.
+        """
         if self._last_timestamp is not None and frame.timestamp < self._last_timestamp:
             raise ValueError('Los timestamps de una cámara no pueden retroceder')
         self._last_timestamp = frame.timestamp
         config = self.config
+        identities = identities or {}
 
         # Paso 2: muestras del cuadro. Las personas con pose y sin pose se evalúan por separado.
         persons = [p for p in frame.persons if p.confidence >= config.min_person_confidence]
@@ -408,7 +431,9 @@ class ComplianceEngine:
         statuses: list[PersonEquipmentStatus] = []
         events: list[ViolationEvent] = []
         for person in persons:
-            track = self._people.setdefault(person.track_id, _PersonTrack(last_seen=frame.timestamp))
+            persona_id = identities.get(person.track_id)
+            key = self._memory_key(person.track_id, persona_id)
+            track = self._people.setdefault(key, _PersonTrack(last_seen=frame.timestamp))
             track.last_seen = frame.timestamp
             for rule in self.rules:
                 rule_track = track.rules.setdefault(rule.equipment_id, _RuleTrack())
@@ -429,7 +454,7 @@ class ComplianceEngine:
                 statuses.append(PersonEquipmentStatus(
                     person.track_id, rule.equipment_id, display, ratio, progress, severity, detail,
                 ))
-                event = self._maybe_emit(person, rule, rule_track, frame.timestamp, ratio)  # paso 4: alerta
+                event = self._maybe_emit(person, rule, rule_track, frame.timestamp, ratio, persona_id)  # paso 4: alerta
                 if event:
                     events.append(event)
             for rule in self.unsupported_rules:
@@ -645,12 +670,15 @@ class ComplianceEngine:
 
     def _maybe_emit(
         self, person: PersonDetection, rule: EquipmentRule, track: _RuleTrack, now: float, ratio: float | None,
+        persona_id: int | None = None,
     ) -> ViolationEvent | None:
         """Alerta para un INCUMPLE todavía no avisado, o None.
 
         No se avisa dos veces el mismo INCUMPLE, salvo que pase de leve a grave. Tampoco se avisa
-        si en `cooldown_seconds` ya hubo una alerta de ese EPP para el mismo track_id o para una
-        caja casi igual (el seguimiento a veces cambia el número de una persona).
+        si en `cooldown_seconds` ya hubo una alerta de ese EPP para la misma persona:
+        - identificada: la misma persona_id (aunque tenga otro track_id);
+        - sin identificar: el mismo track_id o una caja casi igual (el seguimiento a veces cambia el
+          número de una persona). La caja no se usa entre dos personas identificadas distintas.
         """
         if track.state is not ComplianceState.VIOLATION:
             return None
@@ -665,14 +693,16 @@ class ComplianceEngine:
         ]
         self._recent_events[rule.equipment_id] = recent
         # Un cambio de track_id no debe duplicar la alerta de la misma persona.
-        if not escalated and any(
-            entry[1] == person.track_id or _iou(entry[2], person.box) >= self.config.same_person_iou
-            for entry in recent
-        ):
+        def same_person(entry) -> bool:
+            if persona_id is not None and entry[3] is not None:
+                return entry[3] == persona_id  # dos identificadas: solo cuenta quién es
+            return entry[1] == person.track_id or _iou(entry[2], person.box) >= self.config.same_person_iou
+
+        if not escalated and any(same_person(entry) for entry in recent):
             return None
         track.alerted = True
         track.alert_detail = detail
-        recent.append((now, person.track_id, person.box))
+        recent.append((now, person.track_id, person.box, persona_id))
         return ViolationEvent(
             track_id=person.track_id,
             equipment_id=rule.equipment_id,
@@ -684,6 +714,7 @@ class ComplianceEngine:
             present_ratio=ratio if ratio is not None else 0.0,
             rule_code=rule.rule_code,
             detail=detail,
+            persona_id=persona_id,
         )
 
     def _violation_detail(self, track: _RuleTrack, rule: EquipmentRule) -> str | None:
@@ -697,10 +728,14 @@ class ComplianceEngine:
         return DETAIL_COAT_OPEN if rule.slot in SLOT_BODY else DETAIL_GOGGLES_OFF if rule.slot in SLOT_HEAD else None
 
     def _forget_stale(self, now: float) -> None:
-        """Olvida a las personas que no aparecen desde hace `track_ttl_seconds`."""
+        """Olvida a las personas que no aparecen desde hace `track_ttl_seconds`. A una persona
+        identificada se la recuerda `cooldown_seconds`: puede volver con otro track_id."""
+        def ttl(key) -> float:
+            return max(self.config.track_ttl_seconds, self.config.cooldown_seconds) if isinstance(key, tuple) \
+                else self.config.track_ttl_seconds
         stale = [
             track_id for track_id, track in self._people.items()
-            if now - track.last_seen > self.config.track_ttl_seconds
+            if now - track.last_seen > ttl(track_id)
         ]
         for track_id in stale:
             del self._people[track_id]

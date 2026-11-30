@@ -22,5 +22,8 @@ lap==0.5.14
 opencv-python==5.0.0.93
 numpy==2.5.3
 
+# Lectura del protocolo (reglamento) del laboratorio en PDF para proponer las reglas de EPP
+pypdf==7.2.0
+
 # Pruebas automáticas (TestClient)
 httpx==0.28.1

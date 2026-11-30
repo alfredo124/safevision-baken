@@ -48,6 +48,9 @@ def ensure_camera_schema():
         'status': "VARCHAR NOT NULL DEFAULT 'offline'",
         'updated_at': 'DATETIME',
         'source_type': "VARCHAR NOT NULL DEFAULT 'STREAM'",
+        'enabled': 'BOOLEAN NOT NULL DEFAULT 1',
+        'original_path': 'VARCHAR',
+        'analysis_side': 'INTEGER',
     }
     with engine.begin() as connection:
         connection.execute(text(

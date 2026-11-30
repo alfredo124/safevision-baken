@@ -61,7 +61,8 @@ def rules_for_camera(db: Session, camera_id: int) -> CameraRules | None:
 
 def new_incident_code(now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
-    return f'INC-{now:%Y%m%d}-{uuid4().hex[:8].upper()}'
+    # Fecha local en el código: una alerta de las 20:00 del 29 es del 29 (en UTC ya sería el 30).
+    return f'INC-{now.astimezone():%Y%m%d}-{uuid4().hex[:8].upper()}'
 
 
 SEVERITY_ORDER = {'CRÍTICO': 3, 'ALTO': 2, 'MEDIO': 1}
@@ -128,6 +129,11 @@ def _open_alert_for(db: Session, camera_id: int, event: ViolationEvent, now: dat
         last = max((_as_utc(f.detected_at) for f in faults), default=_as_utc(incident.occurred_at))
         if (now - last).total_seconds() > group_seconds:
             continue
+        if incident.persona_id is not None and event.persona_id is not None:
+            # Dos personas identificadas: se agrupa solo si es la misma (aunque cambie el track_id).
+            if incident.persona_id == event.persona_id:
+                return incident
+            continue
         same_track = incident.track_id is not None and incident.track_id == event.track_id
         same_box = bool(incident.bounding_box) and _iou(incident.bounding_box, event.person_box) >= 0.3
         if same_track or same_box:
@@ -150,9 +156,10 @@ def record_system_fault(
     """
     now = datetime.now(timezone.utc)
     window = GROUP_SECONDS if group_seconds is None else group_seconds
-    from app.modules.reglas_lab.practicas.sesiones import open_session_for
+    from app.modules.reglas_lab.practicas.sesiones import open_session_for, regla_de_practica
     session = open_session_for(db, workshop_id)  # práctica en curso del laboratorio
     session_id = session.id if session else None
+    practice_rule_id = regla_de_practica(db, session_id, event.equipment_id)  # la regla incumplida
     incident = _open_alert_for(db, camera_id, event, now, window, session_id)
     equipment = db.query(models.SafetyEquipment).filter_by(id=event.equipment_id).first()
     if incident is not None and any(f.equipment_id == event.equipment_id and f.detail == event.detail
@@ -183,9 +190,16 @@ def record_system_fault(
             rule_code=event.rule_code,
             track_id=event.track_id,
             session_id=session_id,
+            practice_rule_id=practice_rule_id,
         )
         db.add(incident)
         db.flush()
+    if incident.persona_id is None and event.persona_id is not None:
+        # Se reconoció a la persona (al crear la alerta o en una falta posterior de la misma alerta).
+        incident.persona_id = event.persona_id
+        incident.persona_nombre = event.persona_nombre
+        incident.identidad_metodo = event.identidad_metodo
+        incident.similitud = round(event.similitud, 3) if event.similitud is not None else None
 
     fault = models.IncidentFault(
         incident_id=incident.id,
@@ -194,6 +208,7 @@ def record_system_fault(
         severity=event.severity,
         present_ratio=round(event.present_ratio, 3),
         detail=event.detail,
+        practice_rule_id=practice_rule_id,
         detected_at=now,
     )
     db.add(fault)

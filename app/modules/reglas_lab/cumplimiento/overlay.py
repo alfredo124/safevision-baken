@@ -20,7 +20,10 @@ SEVERITY_ORDER = {'CRÍTICO': 3, 'ALTO': 2, 'MEDIO': 1}
 
 
 def build_overlay_message(camera_id: int, analysis_id: int, timestamp: float, observation: FrameObservation,
-                          result: ComplianceResult, rules: list[EquipmentRule]) -> dict:
+                          result: ComplianceResult, rules: list[EquipmentRule], identities: dict | None = None) -> dict:
+    """`identities` ({track_id: identidad.Identidad}) añade a cada persona su nombre y estado de
+    identidad; sin reconocimiento facial en la práctica, la identidad es None."""
+    identities = identities or {}
     by_id = {rule.equipment_id: rule for rule in rules}
     statuses: dict[int, list] = {}
     for status in result.statuses:
@@ -63,8 +66,14 @@ def build_overlay_message(camera_id: int, analysis_id: int, timestamp: float, ob
             severity, state, color = None, 'PARCIAL', COLORS['PARCIAL']
             label = 'Verificación parcial' if compliant else 'Sin verificar'
 
+        identity = identities.get(person.track_id)
         people.append({
             'track_id': person.track_id,
+            # Reconocimiento facial: IDENTIFICADO con nombre, o DESCONOCIDO ("Sin identificar"). None si no se usa.
+            'identity': identity.estado.value if identity else None,
+            'persona_id': identity.persona_id if identity else None,
+            'persona_name': identity.nombre if identity else None,
+            'identity_method': identity.metodo if identity else None,
             'box': [round(value, 1) for value in person.box],
             'state': state,
             'severity': severity,

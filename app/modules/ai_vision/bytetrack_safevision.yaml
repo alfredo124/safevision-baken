@@ -1,0 +1,10 @@
+# Seguimiento de personas de SafeVision: copia de bytetrack.yaml de Ultralytics 8.4.
+# track_buffer se calcula al iniciar (detectors.tracker_config): SAFEVISION_TRACK_BUFFER_S segundos por
+# los análisis por segundo de la cámara. ByteTrack lo cuenta en análisis, no en segundos.
+tracker_type: bytetrack
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.25
+track_buffer: 30
+match_thresh: 0.8
+fuse_score: True

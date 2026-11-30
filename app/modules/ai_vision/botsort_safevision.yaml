@@ -1,0 +1,16 @@
+# Seguimiento con apariencia (SAFEVISION_TRACKER=botsort): BoT-SORT de Ultralytics 8.4 con ReID.
+# Además de la posición compara la apariencia de cada persona (con las características del propio modelo
+# de pose, model: auto), para no intercambiar los números cuando dos personas se cruzan.
+# track_buffer se calcula al iniciar, igual que en bytetrack_safevision.yaml.
+tracker_type: botsort
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.25
+track_buffer: 30
+match_thresh: 0.8
+fuse_score: True
+gmc_method: none  # cámara fija: no hace falta compensar el movimiento de la cámara
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: True
+model: auto

@@ -125,6 +125,37 @@ class SesionesTest(unittest.TestCase):
             self.assertEqual(sesion.end_reason, 'INTERRUMPIDA')
             self.assertAlmostEqual(sesiones._utc(sesion.ended_at).timestamp(), ultima.timestamp(), delta=1)
 
+    def test_reinicio_corto_retoma_la_practica_y_largo_la_cierra(self):
+        """2026-11-29: solo el botón inicia y finaliza la práctica; un reinicio corto del servidor la retoma."""
+        import time
+        ahora = time.time()
+        with database.SessionLocal() as db:
+            workshop = db.get(models.Workshop, self.lab_otro)
+            sesion = sesiones.start_session(db, workshop, None)
+            sesion.started_at = datetime.now(timezone.utc) - timedelta(hours=10)
+            db.commit()
+            retomadas = sesiones.preparar_reanudacion(db, ultimo_latido=ahora - 20, ahora=ahora, max_minutos=30)
+            self.assertIn(sesion.id, [s.id for s in retomadas])
+            db.refresh(sesion)
+            self.assertIsNone(sesion.ended_at)  # sigue abierta: se retoma
+            # Apagado toda la noche: se cierra como interrumpida a la hora del último latido.
+            retomadas = sesiones.preparar_reanudacion(db, ultimo_latido=ahora - 8 * 3600, ahora=ahora, max_minutos=30)
+            self.assertNotIn(sesion.id, [s.id for s in retomadas])
+            db.refresh(sesion)
+            self.assertEqual(sesion.end_reason, 'INTERRUMPIDA')
+            self.assertAlmostEqual(sesiones._utc(sesion.ended_at).timestamp(), ahora - 8 * 3600, delta=1)
+            # Sin latido (no se sabe cuánto estuvo apagado): también se cierra.
+            otra = sesiones.start_session(db, workshop, None)
+            self.assertEqual(sesiones.preparar_reanudacion(db, ultimo_latido=None, ahora=ahora, max_minutos=30), [])
+            db.refresh(otra)
+            self.assertEqual(otra.end_reason, 'INTERRUMPIDA')
+
+    def test_latido_del_servidor(self):
+        from app.core import latido
+        latido.escribir(1234.5)
+        self.assertEqual(latido.leer(), 1234.5)
+        self.assertIn('safevision-tests-', str(latido.ruta()))  # junto a la base temporal, nunca la real
+
     def test_lista_de_sesiones_por_permiso(self):
         self._post('start')
         self._post('stop')

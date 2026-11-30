@@ -91,17 +91,46 @@ class EquipmentDetector:
         return items
 
 
+TRACKER_BASE = Path(__file__).with_name('bytetrack_safevision.yaml')
+
+
+def track_buffer_frames(seconds: float, analyses_per_second: float) -> int:
+    """Segundos de oclusión tolerados -> análisis (lo que cuenta ByteTrack). Mínimo 30, como el original."""
+    return max(30, int(round(seconds * max(0.1, analyses_per_second))))
+
+
+def tracker_config(analyses_per_second: float | None = None) -> str:
+    """Ruta de un bytetrack.yaml propio con track_buffer calculado (se escribe en la carpeta temporal)."""
+    import tempfile
+
+    from app.core import config
+
+    if analyses_per_second is None:
+        from app.modules.ai_vision.services import max_processing_fps
+        analyses_per_second = max_processing_fps()
+    frames = track_buffer_frames(config.track_buffer_segundos(), analyses_per_second)
+    tipo = config.tracker_tipo()
+    base = TRACKER_BASE.with_name('botsort_safevision.yaml') if tipo == 'botsort' else TRACKER_BASE
+    text = base.read_text(encoding='utf-8')
+    text = '\n'.join(f'track_buffer: {frames}' if line.startswith('track_buffer:') else line for line in text.splitlines())
+    path = Path(tempfile.gettempdir()) / f'safevision_{tipo}_{frames}.yaml'
+    if not path.exists() or path.read_text(encoding='utf-8') != text + '\n':
+        path.write_text(text + '\n', encoding='utf-8')
+    return str(path)
+
+
 class PersonTracker:
     """Modelo de pose con seguimiento propio de una cámara."""
 
-    def __init__(self, model_path: str = 'yolo11n-pose.pt'):
+    def __init__(self, model_path: str = 'yolo11n-pose.pt', tracker: str | None = None):
         from ultralytics import YOLO
 
         self.model = YOLO(_model_path(model_path))
+        self.tracker = tracker or tracker_config()
 
     def track(self, frame, conf: float, imgsz: int) -> list[PersonDetection]:
         result = self.model.track(
-            frame, persist=True, conf=conf, imgsz=imgsz, classes=[0], tracker='bytetrack.yaml', verbose=False,
+            frame, persist=True, conf=conf, imgsz=imgsz, classes=[0], tracker=self.tracker, verbose=False,
         )[0]
         keypoints = result.keypoints.data.tolist() if result.keypoints is not None else None
         persons = []
@@ -119,14 +148,16 @@ class DetectorPipeline:
     """Analiza un frame con todos los detectores y entrega una sola observación."""
 
     def __init__(self, equipment: EquipmentDetector, persons: PersonTracker, imgsz: int = 640,
-                 person_conf: float = 0.25):
+                 person_conf: float = 0.25, person_imgsz: int | None = None):
         self.equipment = equipment
         self.persons = persons
-        self.imgsz = imgsz
+        self.imgsz = imgsz  # EPP
+        # Personas (pose): puede ser mayor que el del EPP para no perder a quien está al fondo o sentado.
+        self.person_imgsz = person_imgsz or imgsz
         self.person_conf = person_conf
 
     def analyze(self, frame, timestamp: float, equipment_conf: float) -> FrameObservation:
-        persons = with_torso_light(frame, self.persons.track(frame, self.person_conf, self.imgsz))
+        persons = with_torso_light(frame, self.persons.track(frame, self.person_conf, self.person_imgsz))
         equipment = self.equipment.detect(frame, equipment_conf, self.imgsz)
         height, width = frame.shape[:2]
         return FrameObservation(timestamp, persons, equipment, (width, height))

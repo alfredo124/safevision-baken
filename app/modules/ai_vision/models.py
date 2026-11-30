@@ -16,7 +16,14 @@ class Camera(Base):
     password = Column(String, nullable=True)
     confidence_threshold = Column(Float, nullable=False, default=0.5, server_default='0.5')
     processing_fps = Column(Integer, nullable=False, default=10, server_default='20')
-    is_active = Column(Boolean, default=True)
+    is_active = Column(Boolean, default=True)  # False = eliminada (fila oculta que conserva el historial)
+    # Apagada por un usuario: no se lee ni se analiza, pero conserva configuración, taller e historial y
+    # se puede volver a encender. Distinto de "desconectada" (la fuente falla; ver router.estado_camara).
+    enabled = Column(Boolean, nullable=False, default=True, server_default='1')
+    # Videos subidos: el archivo original intacto (stream_url apunta a la copia que se analiza).
+    original_path = Column(String, nullable=True)
+    # Lado máximo con que se analiza un video subido; None = automático según el equipo.
+    analysis_side = Column(Integer, nullable=True)
     overlay_enabled = Column(Boolean, default=True)
     status = Column(String, nullable=False, default='offline', server_default='offline')
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, server_default=func.current_timestamp())

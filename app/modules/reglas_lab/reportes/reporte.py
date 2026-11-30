@@ -8,6 +8,12 @@ actual, y el reporte lo indica (required_equipment_source = 'ACTUAL').
 
 La huella SHA-256 se calcula con el contenido del reporte (sin la hora de emisión): si alguien cambia
 una incidencia del periodo y se vuelve a generar, la huella cambia.
+
+Versiones de la huella (lab_reports.fingerprint_version): un reporte emitido se verifica siempre con la
+versión con la que se emitió, para que agregar secciones nuevas no haga "fallar" a los ya entregados.
+  1: hasta el 2026-11-29 (sin personas).
+  2: además la persona de cada alerta y "Faltas por persona" (reconocimiento facial).
+  3: además el protocolo en PDF (archivo, versión y SHA-256) vigente en cada práctica y laboratorio.
 """
 from __future__ import annotations
 
@@ -21,12 +27,29 @@ from sqlalchemy.orm import Session
 from app.modules.ai_vision.models import Camera
 from app.modules.auth_db.models import User
 from app.modules.reglas_lab import models
+from app.modules.reglas_lab.practicas.sesiones import current_protocol, reglas_aplicadas
 
 SEVERITIES = ('CRÍTICO', 'ALTO', 'MEDIO')
 CONFIRMED = {'CONFIRMADA', 'ATENDIDO'}  # ATENDIDO: estado manual de datos anteriores
 DISCARDED = {'DESCARTADA'}
 PENDING = {'PENDIENTE', 'EN_REVISION'}
 MAX_ROWS = 300  # filas de la bitácora; el resumen siempre cuenta todas
+HUELLA_VERSION = 3  # la de los reportes que se emiten hoy (ver arriba)
+CAMPOS_PERSONA = ('persona_id', 'persona_nombre', 'identidad_metodo')  # de cada alerta, desde la versión 2
+
+
+def huella(body: dict, rows: list[dict], version: int = HUELLA_VERSION) -> str:
+    """SHA-256 del contenido con todas las alertas (no solo las MAX_ROWS que se muestran)."""
+    contenido = {**body, 'incidents': rows}
+    if version < 3:  # sin protocolos (de cada práctica y de cada laboratorio)
+        for clave in ('sessions', 'workshops'):
+            contenido[clave] = [{k: v for k, v in fila.items() if k != 'protocolos'} for fila in body.get(clave, [])]
+    if version < 2:
+        contenido.pop('personas', None)
+        contenido['incidents'] = [{k: v for k, v in row.items() if k not in CAMPOS_PERSONA} for row in rows]
+    return hashlib.sha256(
+        json.dumps(contenido, default=str, sort_keys=True, ensure_ascii=False).encode('utf-8')
+    ).hexdigest()
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -98,6 +121,7 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
     if workshop_ids is not None:
         session_query = session_query.filter(models.PracticeSession.workshop_id.in_(workshop_ids or {-1}))
     sessions = session_query.order_by(models.PracticeSession.started_at).all()
+    aplicadas = reglas_aplicadas(db, sessions)  # reglas y protocolos de cada práctica (lab_practice_rules)
     now = datetime.now(timezone.utc)
     alerts_by_session = Counter(i.session_id for i in incidents if i.session_id)
     session_rows = []
@@ -116,18 +140,23 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
             'end_reason': session.end_reason,
             'supervised_seconds': round(seconds),
             'alerts': alerts_by_session.get(session.id, 0),
+            'protocolos': aplicadas[session.id][1],
         })
     session_codes = {row['id']: row['code'] for row in session_rows}
 
     # EPP exigido en las prácticas del periodo: todas las versiones guardadas, sin repetir, en orden.
     required_in_sessions: dict[int, list[str]] = defaultdict(list)
     for session in sessions:
-        for version in session.rules_snapshot or []:
-            for rule in version.get('rules', []):
-                name = rule.get('name') or equipment_names.get(rule.get('equipment_id'), rule.get('equipment_id'))
-                if name not in required_in_sessions[session.workshop_id]:
-                    required_in_sessions[session.workshop_id].append(name)
+        for name in aplicadas[session.id][0]:
+            if name not in required_in_sessions[session.workshop_id]:
+                required_in_sessions[session.workshop_id].append(name)
     session_counts = Counter(session.workshop_id for session in sessions)
+    # Protocolos que respaldaron las reglas: los citados por las prácticas del periodo, o el vigente.
+    protocols_in_sessions: dict[int, list[dict]] = defaultdict(list)
+    for session in sessions:
+        for protocolo in aplicadas[session.id][1]:
+            if protocolo not in protocols_in_sessions[session.workshop_id]:
+                protocols_in_sessions[session.workshop_id].append(protocolo)
 
     rows, response_times = [], []
     severity_counts: Counter = Counter()
@@ -136,6 +165,9 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
     equipment_confirmed: Counter = Counter()
     actions: Counter = Counter()
     per_workshop: dict[int, dict] = defaultdict(lambda: {'statuses': [], 'faults': 0, 'times': []})
+    # Faltas por persona (reconocimiento facial). None = sin identificar.
+    per_persona: dict[int | None, dict] = defaultdict(
+        lambda: {'statuses': [], 'faults': 0, 'severity': Counter(), 'name': None, 'manual': 0})
 
     for incident in incidents:
         faults = faults_by_incident.get(incident.id) or [None]  # incidencias antiguas: una falta implícita
@@ -170,6 +202,13 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
         if response is not None:
             stats['times'].append(response)
 
+        persona = per_persona[incident.persona_id]
+        persona['statuses'].append(incident.status)
+        persona['faults'] += len(faults)
+        persona['severity'].update(row['severity'] for row in fault_rows)
+        persona['name'] = persona['name'] or incident.persona_nombre
+        persona['manual'] += incident.identidad_metodo == 'manual'
+
         rows.append({
             'id': incident.id,
             'code': incident.code,
@@ -186,6 +225,9 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
             'session_id': incident.session_id,
             'session_code': session_codes.get(incident.session_id),
             'faults': fault_rows,
+            'persona_id': incident.persona_id,
+            'persona_nombre': incident.persona_nombre,
+            'identidad_metodo': incident.identidad_metodo,
         })
 
     statuses = [i.status for i in incidents]
@@ -216,6 +258,8 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
             'required_equipment': required_in_sessions.get(workshop.id) or required.get(workshop.id, []),
             # PRACTICAS: lo exigido en las prácticas del periodo. ACTUAL: no hubo copia; configuración de hoy.
             'required_equipment_source': 'PRACTICAS' if required_in_sessions.get(workshop.id) else 'ACTUAL',
+            'protocolos': (protocols_in_sessions.get(workshop.id) if required_in_sessions.get(workshop.id)
+                           else [p for p in [current_protocol(db, workshop.id)] if p]),
             **_counts(stats['statuses']),
             'faults': stats['faults'],
             'avg_response_seconds': _average(stats['times']),
@@ -230,23 +274,33 @@ def build_report(db: Session, start: datetime, end: datetime, workshop_ids: set[
         key=lambda row: (-row['faults'], row['name']),
     )
 
+    # Faltas por persona: las que tienen más alertas confirmadas primero; "Sin identificar" al final.
+    persona_rows = sorted(
+        ({'persona_id': persona_id, 'name': stats['name'] or 'Sin identificar', **_counts(stats['statuses']),
+          'faults': stats['faults'], 'faults_by_severity': {s: stats['severity'].get(s, 0) for s in SEVERITIES},
+          'assigned_manually': stats['manual']}
+         for persona_id, stats in per_persona.items()),
+        key=lambda row: (row['persona_id'] is None, -row['confirmed'], -row['alerts'], row['name']),
+    )
+
     body = {
         'start': _utc(start),
         'end': _utc(end),
         'summary': summary,
         'workshops': workshop_rows,
         'equipment': equipment_rows,
+        'personas': persona_rows,
         'sessions': session_rows[::-1],  # las más recientes primero
         'incidents': rows[-MAX_ROWS:][::-1],  # las más recientes primero
         'incidents_truncated': len(rows) > MAX_ROWS,
     }
-    fingerprint = hashlib.sha256(
-        json.dumps({**body, 'incidents': rows}, default=str, sort_keys=True, ensure_ascii=False).encode('utf-8')
-    ).hexdigest()
     generated = datetime.now(timezone.utc)
     return {
-        'report_id': f'RPT-{generated:%Y%m%d-%H%M%S}',
+        'report_id': f'RPT-{generated.astimezone():%Y%m%d-%H%M%S}',  # hora local, no UTC
         'generated_at': generated,
-        'fingerprint': fingerprint,
+        'fingerprint': huella(body, rows),
+        'fingerprint_version': HUELLA_VERSION,
+        # Huellas de versiones anteriores, para verificar reportes ya emitidos (ver arriba).
+        'fingerprints_by_version': {version: huella(body, rows, version) for version in range(1, HUELLA_VERSION)},
         **body,
     }

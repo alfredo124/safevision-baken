@@ -118,6 +118,44 @@ SNAPSHOT_LEASE_SECONDS = 6.0
 EventHandler = Callable[[int, object, object, object], None]
 
 
+def vista_reducida(frame):
+    """La imagen para ver en el navegador, como mucho config.vista_max_lado() px de lado."""
+    from app.core import config
+    limite = config.vista_max_lado()
+    alto, ancho = frame.shape[:2]
+    if not limite or max(alto, ancho) <= limite:
+        return frame
+    escala = limite / max(alto, ancho)
+    return cv2.resize(frame, (max(2, int(ancho * escala)), max(2, int(alto * escala))), interpolation=cv2.INTER_AREA)
+
+
+def _diagnostico_identidad(camera_id, gestor, identities, persons, frame) -> None:
+    """Con el diagnóstico de rostros activo (tools/prueba_rostros.py): identidad de cada persona seguida y
+    una medición de control de las ya identificadas. No cambia ninguna asignación."""
+    from app.modules.ai_vision import diagnostico_rostros as diag
+
+    if not diag.activo():
+        return
+    try:
+        if diag.toca('cuadro', camera_id, None, 0.5):
+            from app.core import config
+            diag.registrar({'ev': 'cuadro', 'camara': camera_id, 'tracker': config.tracker_tipo(), 'personas': [
+                {'track': p.track_id, 'caja': [round(float(v)) for v in p.box],
+                 'persona': identities.por_track[p.track_id].persona_id if p.track_id in identities.por_track else None,
+                 'metodo': identities.por_track[p.track_id].metodo if p.track_id in identities.por_track else None}
+                for p in persons]})
+        if getattr(getattr(gestor, 'config', None), 'verificar_segundos', 0) > 0:
+            return  # la verificación periódica de la práctica ya mide a los identificados (y queda registrada)
+        for person in persons:
+            identidad = identities.por_track.get(person.track_id)
+            if identidad is None or identidad.persona_id is None:
+                continue
+            if diag.toca('control', camera_id, person.track_id, 1.0):
+                gestor.reconocer(frame, person.box, tipo='control')
+    except Exception:  # noqa: BLE001  el diagnóstico nunca debe afectar a la práctica
+        logger.exception('Falló el diagnóstico de rostros en la cámara %s.', camera_id)
+
+
 @dataclass
 class MonitorState:
     """Análisis de una cámara durante la práctica. Existe solo mientras la práctica está en curso."""
@@ -125,6 +163,9 @@ class MonitorState:
     pipeline: object  # DetectorPipeline o un sustituto en pruebas
     on_event: EventHandler  # recibe cada alerta nueva para guardarla
     workshop_id: int | None = None
+    # Identidad por reconocimiento facial (cumplimiento/identidad.py). None = sin personas registradas.
+    identity: object | None = None
+    on_identity_notice: object | None = None  # recibe los avisos PERDIDO/RECUPERADO
     started_at: float = field(default_factory=time.time)
     analyses: int = 0  # cuadros analizados
     events: int = 0  # alertas emitidas
@@ -252,9 +293,11 @@ class VideoStreamProcessor:
         cuántas cámaras se analizan a la vez (performance.py)."""
         if self._pipeline_factory:
             return self._pipeline_factory()
+        from app.core import config
         from app.modules.ai_vision import performance
         from app.modules.ai_vision.detectors import DetectorPipeline, PersonTracker
-        new = lambda: DetectorPipeline(self.equipment_detector, PersonTracker(self.pose_model_path), self.image_size)
+        new = lambda: DetectorPipeline(self.equipment_detector, PersonTracker(self.pose_model_path), self.image_size,
+                                       person_imgsz=config.personas_imgsz())
         pipeline = new()
         performance.measure(pipeline)  # solo la primera vez: ajusta el límite a este equipo
         # Solo la primera vez: cuántas cámaras analizan a la vez en este equipo (regla + medición).
@@ -392,6 +435,20 @@ class VideoStreamProcessor:
                     or stream.stop_event.is_set(), timeout=timeout)
             return stream.live_jpeg if live else stream.latest_jpeg
 
+    def full_frame(self, camera_id, stream_url, timeout=3.0, **subscribe_options):
+        """Último cuadro completo de la cámara (el que analiza el backend), no la vista reducida del navegador.
+        Para registrar o probar rostros desde una cámara del laboratorio, donde importa el detalle."""
+        self.snapshot(camera_id, stream_url, live=True, timeout=timeout, **subscribe_options)  # abre la cámara
+        with self.lock:
+            stream = self.streams.get(camera_id)
+        if not stream:
+            return None
+        with stream.condition:
+            if stream.latest_frame is None:
+                stream.condition.wait_for(lambda: stream.latest_frame is not None or stream.stop_event.is_set(),
+                                          timeout=timeout)
+            return None if stream.latest_frame is None else stream.latest_frame.copy()
+
     def _ensure_lease_reaper(self):
         """Arranca (si no corre) el hilo que libera las reservas de miniaturas caducadas."""
         with self.lock:
@@ -426,13 +483,14 @@ class VideoStreamProcessor:
     # --------------------------------------------------------------- monitoreo
     def start_monitoring(self, camera_id, stream_url, rules: list[EquipmentRule], on_event: EventHandler,
                          confidence_threshold=0.5, processing_fps=None, workshop_id=None,
-                         config: ComplianceConfig | None = None) -> bool:
+                         config: ComplianceConfig | None = None, identity=None, on_identity_notice=None) -> bool:
         """Inicia el análisis continuo de una cámara. Devuelve False si ya estaba activo."""
         with self.lock:
             stream = self.streams.get(camera_id)
             if stream and stream.monitor and not stream.stop_event.is_set():
                 return False
-        monitor = MonitorState(ComplianceEngine(rules, config), self._new_pipeline(), on_event, workshop_id)
+        monitor = MonitorState(ComplianceEngine(rules, config), self._new_pipeline(), on_event, workshop_id,
+                               identity=identity, on_identity_notice=on_identity_notice)
         self.subscribe(camera_id, stream_url, confidence_threshold=confidence_threshold,
                        processing_fps=processing_fps, monitor=True)
         with self.lock:
@@ -455,6 +513,25 @@ class VideoStreamProcessor:
             if key(current) == key(list(rules)):
                 return False
             monitor.engine = ComplianceEngine(rules, monitor.engine.config)
+        return True
+
+    def update_monitoring_identity(self, camera_id, identity, on_identity_notice=None) -> bool:
+        """Cambia a quién reconoce la cámara (p. ej. se agregó un participante) sin cortar el video. Si ya
+        reconocía, conserva el seguimiento de cada persona y solo cambia la lista de candidatas."""
+        with self.lock:
+            stream = self.streams.get(camera_id)
+        if not stream or not stream.monitor:
+            return False
+        with stream.condition:
+            monitor = stream.monitor
+            if identity is None:
+                monitor.identity = None
+            elif monitor.identity is not None and hasattr(monitor.identity, 'reconocer'):
+                monitor.identity.reconocer = identity.reconocer
+                monitor.identity.nombres = dict(identity.nombres)
+            else:
+                monitor.identity = identity
+                monitor.on_identity_notice = on_identity_notice
         return True
 
     def stop_monitoring(self, camera_id) -> bool:
@@ -555,7 +632,9 @@ class VideoStreamProcessor:
                 # Solo se comprime a JPEG si alguien está mirando. El video sale limpio:
                 # los recuadros los dibuja el frontend con el mensaje del motor (Tarea 1C).
                 if has_viewers:
-                    encoded, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+                    # La vista va reducida (el análisis usa `frame` completo): transmisión fluida y los
+                    # recuadros, en coordenadas del análisis, los escala el navegador.
+                    encoded, buffer = cv2.imencode('.jpg', vista_reducida(frame), [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
                     if encoded:
                         self._publish_jpeg(stream, captured_at, buffer.tobytes(), delay)
                 else:
@@ -689,11 +768,32 @@ class VideoStreamProcessor:
         # perdían el 20-35 % de las detecciones de EPP y el motor las contaba como "no lo lleva"
         # (medido el 2026-11-12 con los videos etiquetados del equipo).
         observation = monitor.pipeline.analyze(frame, frame_ts, analysis_confidence(monitor.engine.config))
-        result = monitor.engine.update(observation)
+        identities = None
+        if monitor.identity is not None:
+            # Quién es cada persona seguida (solo se reconoce a quien no tiene identidad, con límite).
+            try:
+                identities = monitor.identity.update(frame_ts, observation.persons, frame)
+            except Exception:
+                # Un fallo del reconocimiento no debe detener el análisis de EPP.
+                logger.exception('Falló la identificación de personas en la cámara %s.', stream.camera_id)
+            if identities is not None:
+                _diagnostico_identidad(stream.camera_id, monitor.identity, identities, observation.persons, frame)
+            if identities is not None and identities.avisos and monitor.on_identity_notice:
+                for aviso in identities.avisos:
+                    try:
+                        monitor.on_identity_notice(stream.camera_id, aviso)
+                    except Exception:
+                        logger.exception('No se pudo publicar el aviso de identidad de la cámara %s.', stream.camera_id)
+        result = monitor.engine.update(observation, identities.personas() if identities else None)
         monitor.analyses += 1
         monitor.last_result = result
         for event in result.events:
             monitor.events += 1
+            identity = identities.por_track.get(event.track_id) if identities else None
+            if identity is not None and identity.persona_id is not None:
+                from dataclasses import replace
+                event = replace(event, persona_id=identity.persona_id, persona_nombre=identity.nombre,
+                                identidad_metodo=identity.metodo, similitud=identity.similitud)
             try:
                 monitor.on_event(stream.camera_id, event, frame, observation)
             except Exception:
@@ -703,6 +803,7 @@ class VideoStreamProcessor:
         message = build_overlay_message(
             stream.camera_id, monitor.analyses, time.time(), observation, result,
             monitor.engine.rules + monitor.engine.unsupported_rules,
+            identities.por_track if identities else None,
         )
         message['frame_ts'] = frame_ts
         return message

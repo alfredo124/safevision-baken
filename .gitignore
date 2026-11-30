@@ -30,7 +30,13 @@ venv/
 # Modelos descargables automáticamente por Ultralytics (best.pt sí se versiona)
 yolo11n-pose.pt
 
+# Modelos de rostro de opencv_zoo (ver README, "Reconocimiento facial")
+/modelos_rostro/
+
 # Certificados HTTPS locales (contienen claves privadas)
 /certs/
 *.key
 *.pem
+
+# Latido del servidor (lo escribe mientras funciona, junto a la base de datos)
+servidor_latido.txt

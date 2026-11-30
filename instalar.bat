@@ -12,6 +12,9 @@ call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt || (echo [ERROR] Fallo la instalacion de dependencias & pause & exit /b 1)
 echo.
+echo Descargando los modelos que no estan en Git (pose y reconocimiento facial) ...
+python tools\descargar_modelos.py || echo [AVISO] Faltan modelos: vuelve a ejecutar instalar.bat con internet antes de usarlo sin conexion.
+echo.
 echo Creando el primer administrador (si ya existe, no se modifica).
 python tools\create_admin.py admin --full-name "Administrador Sistema"
 echo.

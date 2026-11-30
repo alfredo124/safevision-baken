@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 ip_actual: ContextVar[str | None] = ContextVar('ip_actual', default=None)
 
 # Áreas que aparecen en la bitácora (la pantalla las usa como filtro).
-MODULOS = ('usuarios', 'locales', 'laboratorios', 'camaras', 'practicas', 'incidencias', 'reportes')
+MODULOS = ('usuarios', 'locales', 'laboratorios', 'camaras', 'practicas', 'incidencias', 'reportes', 'personas')
 
 
 def registrar(db: Session, usuario, accion: str, modulo: str, descripcion: str = '',

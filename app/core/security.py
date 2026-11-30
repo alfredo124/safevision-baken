@@ -5,7 +5,18 @@ import bcrypt
 
 SECRET_KEY = 'SUPER_SECRET_KEY_CAMBIAME_EN_PRODUCCION'
 ALGORITHM = 'HS256'
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+
+# Duración de la sesión. Una práctica dura varias horas: con 30 minutos la sesión vencía a mitad de la
+# práctica. Por defecto 10 horas (una jornada); SAFEVISION_SESION_HORAS permite otro valor.
+def _horas_de_sesion() -> float:
+    import os
+    try:
+        return max(0.25, float(os.environ.get('SAFEVISION_SESION_HORAS', '10')))
+    except ValueError:
+        return 10.0
+
+
+ACCESS_TOKEN_EXPIRE_MINUTES = round(_horas_de_sesion() * 60)
 
 def get_password_hash(password: str) -> str:
     pwd_bytes = password.encode('utf-8')

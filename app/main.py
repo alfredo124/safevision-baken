@@ -86,6 +86,16 @@ app.include_router(reglas_lab_router)
 def migrate_camera_schema():
     ensure_camera_schema()
     initialize_reglas_lab()
+    # Videos con original: la copia de análisis del tamaño de este equipo (en otro PC se regenera).
+    from app.modules.ai_vision.video_files import sincronizar_copias_en_segundo_plano
+    sincronizar_copias_en_segundo_plano()
+    # Práctica en curso antes de un reinicio corto: se retoma. El latido marca desde ahora que el servidor vive.
+    import os
+    from app.core import latido
+    from app.modules.reglas_lab.inicializacion import reanudar_practicas_en_segundo_plano
+    if os.environ.get('SAFEVISION_REANUDAR', '1') != '0':
+        reanudar_practicas_en_segundo_plano()
+    latido.iniciar()
 
 @app.get("/health")
 def health_check():

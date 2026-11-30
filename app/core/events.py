@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import threading
 
-TOPICS = ('cameras', 'workshops', 'practica', 'incidents')
+TOPICS = ('cameras', 'workshops', 'practica', 'incidents', 'identidad')
 
 _lock = threading.Lock()
 _versions: dict[str, int] = {topic: 0 for topic in TOPICS}

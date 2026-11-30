@@ -39,6 +39,53 @@ def get_camera_for_user(camera_id: int, db: Session, current_user):
     return camera
 
 
+def camera_encendida(camera_id: int, db: Session, current_user):
+    """Como get_camera_for_user, pero una cámara apagada no se abre (409): no consume recursos."""
+    camera = get_camera_for_user(camera_id, db, current_user)
+    if not camera.enabled:
+        raise HTTPException(status_code=409, detail='La cámara está apagada')
+    return camera
+
+
+def tipo_fuente(camera) -> str:
+    from app.modules.ai_vision.browser_ingest import is_browser_source
+    if is_browser_source(camera.stream_url):
+        return 'navegador'
+    url = camera.stream_url
+    return 'camara' if url.isdigit() or '://' in url else 'video'
+
+
+def estado_camara(camera) -> str:
+    """activa | apagada (la apagó un usuario) | desconectada (la fuente no responde; se reintenta sola)."""
+    if not camera.enabled:
+        return 'apagada'
+    tipo = tipo_fuente(camera)
+    if tipo == 'navegador':
+        from app.modules.ai_vision.browser_ingest import station_busy
+        return 'activa' if station_busy(camera.stream_url) else 'desconectada'
+    if tipo == 'video':
+        from pathlib import Path
+        from app.modules.ai_vision.services import resolve_source
+        if not Path(resolve_source(camera.stream_url)).is_file():
+            return 'desconectada'
+    stream = video_processor.streams.get(camera.id)
+    return 'desconectada' if stream is not None and stream.error else 'activa'
+
+
+def describir_camara(camera):
+    """Completa los datos calculados de la respuesta (estado, tipo de fuente...)."""
+    from app.modules.ai_vision.browser_ingest import is_browser_source, station_busy
+    camera.station_connected = is_browser_source(camera.stream_url) and station_busy(camera.stream_url)
+    camera.estado = estado_camara(camera)
+    camera.tipo_fuente = tipo_fuente(camera)
+    camera.tiene_original = bool(camera.original_path)
+    camera.has_credentials = bool(camera.username or camera.password)
+    if camera.tipo_fuente == 'video':
+        from app.modules.ai_vision.video_files import lado_automatico
+        camera.lado_auto = lado_automatico()
+    return camera
+
+
 @router.get('/video_feed/{camera_id}')
 def video_feed(camera_id: int, token: str | None = Query(None), sync: bool = Query(True),
                db: Session = Depends(get_db)):
@@ -47,7 +94,7 @@ def video_feed(camera_id: int, token: str | None = Query(None), sync: bool = Que
     if not token:
         raise HTTPException(status_code=401, detail='Autenticación requerida')
     current_user = get_user_from_token(token)
-    camera = get_camera_for_user(camera_id, db, current_user)
+    camera = camera_encendida(camera_id, db, current_user)
 
     try:
         subscription = video_processor.subscribe(
@@ -75,7 +122,7 @@ def video_snapshot(camera_id: int, sync: bool = Query(True), db: Session = Depen
     viaja en la cabecera Authorization, no en la URL.
     """
     from fastapi import Response
-    camera = get_camera_for_user(camera_id, db, current_user)
+    camera = camera_encendida(camera_id, db, current_user)
     try:
         jpeg = video_processor.snapshot(
             camera.id, camera.stream_url, live=not sync,
@@ -124,6 +171,13 @@ async def websocket_detections(websocket: WebSocket, camera_id: int):
             if overlay is not None and overlay.get('analysis_id') != last_sent:
                 await websocket.send_text(json.dumps({**overlay, **meta}))
                 last_sent, idle_since = overlay.get('analysis_id'), now
+            elif overlay is not None and now - idle_since >= 1.0:
+                # Latido: el análisis siguiente tarda (p. ej. el video volvió a empezar), pero la práctica
+                # sigue. Sin esto el navegador daba el mensaje por viejo y mostraba "práctica no iniciada".
+                await websocket.send_text(json.dumps({
+                    'camera_id': camera_id, 'monitoring': bool(status), 'heartbeat': True, 'people': [], **meta,
+                }))
+                idle_since = now
             elif overlay is None and now - idle_since >= 1.0:
                 # Sin práctica: aviso para borrar recuadros. Con práctica pero aún sin un
                 # análisis que mostrar: "sincronizando" (no es "práctica no iniciada").
@@ -161,11 +215,14 @@ async def websocket_ingest(websocket: WebSocket, camera_id: int):
         db = SessionLocal()
         try:
             camera = get_camera_for_user(camera_id, db, current_user)
-            stream_url = camera.stream_url
+            stream_url, encendida = camera.stream_url, camera.enabled
         finally:
             db.close()
     except HTTPException as exc:
         await reject(4403 if exc.status_code == 403 else 4404 if exc.status_code == 404 else 4401)
+        return
+    if not encendida:
+        await reject(4410)  # la cámara está apagada: la estación lo avisa en vez de transmitir
         return
     if not is_browser_source(stream_url):
         await reject(4400)  # no es una cámara del navegador
@@ -189,12 +246,24 @@ async def websocket_ingest(websocket: WebSocket, camera_id: int):
                 await websocket.send_text(json.dumps({'error': 'Frame inválido o demasiado grande'}))
                 continue
             received += 1
+            if received % 50 == 0 and not await run_in_threadpool(_sigue_encendida, camera_id):
+                await websocket.close(code=4410)  # la apagaron mientras transmitía
+                return
             accepted = slot.push(frame)
             await websocket.send_text(json.dumps({'ack': received, 'accepted': accepted}))
     except WebSocketDisconnect:
         pass
     finally:
         slot.release(owner)
+
+
+def _sigue_encendida(camera_id: int) -> bool:
+    db = SessionLocal()
+    try:
+        camera = db.get(models.Camera, camera_id)
+        return bool(camera and camera.is_active and camera.enabled)
+    finally:
+        db.close()
 
 
 @router.get('/rendimiento')
@@ -212,8 +281,5 @@ def get_cameras(db: Session = Depends(get_db), current_user = Depends(get_curren
     if allowed is not None:
         query = query.filter(models.Camera.id.in_(allowed))
 
-    from app.modules.ai_vision.browser_ingest import is_browser_source, station_busy
-    cameras = query.all()
-    for camera in cameras:  # para que la estación no ofrezca una cámara que ya transmite otro equipo
-        camera.station_connected = is_browser_source(camera.stream_url) and station_busy(camera.stream_url)
-    return cameras
+    # station_connected: para que la estación no ofrezca una cámara que ya transmite otro equipo.
+    return [describir_camara(camera) for camera in query.all()]
