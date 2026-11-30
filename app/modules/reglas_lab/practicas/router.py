@@ -63,6 +63,8 @@ def start_monitoring(workshop_id: int, payload: Participantes | None = Body(defa
     cameras = monitoreo.start_workshop(db, workshop_id)
     if not already_open:
         registrar(db, current_user, 'INICIAR_PRACTICA', 'practicas', f'{session.code} en {workshop.name}')
+        from app.core import notificaciones
+        notificaciones.aviso_practica(workshop_id, True, session.code, _nombre(current_user))
     return {'workshop_id': workshop_id, 'cameras': cameras,
             'session': _session_payload(db, session)}
 
@@ -75,6 +77,8 @@ def stop_monitoring(workshop_id: int, db: Session = Depends(get_db), current_use
     session = sesiones.end_session(db, workshop_id, current_user.id)
     if session is not None:
         registrar(db, current_user, 'FINALIZAR_PRACTICA', 'practicas', f'{session.code} en {workshop.name}')
+        from app.core import notificaciones
+        notificaciones.aviso_practica(workshop_id, False, session.code, _nombre(current_user))
     return {'workshop_id': workshop_id, 'cameras': cameras,
             'session': _session_payload(db, session) if session else None}
 
@@ -253,7 +257,7 @@ def verificar(session_id: int, payload: Verificacion, db: Session = Depends(get_
     """Registra la verificación manual. Un incumplimiento crea la incidencia (ya confirmada por quien la
     vio) enlazada a la regla de la práctica y a la persona, como las que detecta la cámara."""
     from app.core import events
-    from app.modules.reglas_lab.incidencias.servicio import new_incident_code
+    from app.modules.reglas_lab.incidencias.servicio import asignar_codigo, new_incident_code
     from app.modules.reglas_lab.practicas.sesiones import regla_de_practica
     session = _sesion_visible(db, session_id, current_user, abierta=True)
     regla_id = regla_de_practica(db, session_id, payload.equipment_id)
@@ -288,7 +292,7 @@ def verificar(session_id: int, payload: Verificacion, db: Session = Depends(get_
             reviewed_by=current_user.id, reviewed_at=now, review_reason='Verificación manual del encargado',
         )
         db.add(incidente)
-        db.flush()
+        asignar_codigo(db, incidente)
         db.add(models.IncidentFault(incident_id=incidente.id, equipment_id=regla.equipment_id, rule_code=regla.rule_code,
                                     severity=regla.severity, practice_rule_id=regla.id, detected_at=now))
     db.add(models.PracticeCheck(

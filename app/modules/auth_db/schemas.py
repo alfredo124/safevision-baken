@@ -11,6 +11,8 @@ PASSWORD = Field(min_length=8, max_length=72)  # bcrypt solo usa los primeros 72
 DNI = Field(default=None, pattern=r'^\d{8}$')
 PHONE = Field(default=None, max_length=20)
 EMAIL = Field(default=None, max_length=120, pattern=r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+# ID de Telegram de una persona: solo dígitos (el bot no puede escribir a un @usuario).
+TELEGRAM = Field(default=None, pattern=r'^\d{5,20}$')
 
 
 class UserBase(BaseModel):
@@ -26,6 +28,7 @@ class UserCreate(UserBase):
     password: str = PASSWORD
     # Obligatorio para los encargados: su laboratorio define su área y su local.
     workshop_id: Optional[int] = None
+    telegram_chat_id: Optional[str] = TELEGRAM
 
 
 class UserUpdate(BaseModel):
@@ -36,6 +39,7 @@ class UserUpdate(BaseModel):
     role: Optional[UserRole] = None
     workshop_id: Optional[int] = None
     is_active: Optional[bool] = None
+    telegram_chat_id: Optional[str] = TELEGRAM
     # Nueva contraseña, si el administrador la restablece.
     password: Optional[str] = Field(default=None, min_length=8, max_length=72)
 
@@ -56,6 +60,7 @@ class UserResponse(BaseModel):
     laboratory_type: Optional[str] = None
     campus_id: Optional[int] = None
     campus_name: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
 
     class Config:
         from_attributes = True

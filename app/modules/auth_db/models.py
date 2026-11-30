@@ -22,6 +22,9 @@ class User(Base):
     # Laboratorio asignado (lab_workshops.id); su local es el del laboratorio. None para el administrador
     # general. Sin ForeignKey declarada: la tabla de laboratorios vive en otro módulo.
     workshop_id = Column(Integer, nullable=True, index=True)
+    # ID numérico de Telegram de la persona (no el @usuario: los bots no pueden escribir por @usuario). Recibe
+    # en privado las alertas sin validar: el administrador, de todos los laboratorios; el encargado, del suyo.
+    telegram_chat_id = Column(String(64), nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

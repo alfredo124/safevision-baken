@@ -16,7 +16,7 @@ from app.modules.auth_db.models import User
 from app.modules.reglas_lab import models
 from app.modules.reglas_lab.comun import as_utc, ensure_workshop_access, get_db, naive_utc
 from app.modules.reglas_lab.incidencias import schemas
-from app.modules.reglas_lab.incidencias.servicio import new_incident_code
+from app.modules.reglas_lab.incidencias.servicio import asignar_codigo, new_incident_code
 
 router = APIRouter()
 
@@ -193,7 +193,7 @@ def create_incident(
 
     from app.modules.reglas_lab.practicas.sesiones import open_session_for
     incident = models.Incident(
-        code=new_incident_code(),  # con la fecha local
+        code=new_incident_code(),  # provisional: el definitivo (INC-00123) al tener el id
         workshop_id=workshop.id,
         camera_id=payload.camera_id,
         camera_name=db.query(Camera.name).filter_by(id=payload.camera_id).scalar(),
@@ -215,6 +215,7 @@ def create_incident(
     from app.modules.reglas_lab.practicas.sesiones import regla_de_practica
     incident.practice_rule_id = regla_de_practica(db, incident.session_id, incident.equipment_id)
     db.add(incident)
+    asignar_codigo(db, incident)
     db.commit()
     db.refresh(incident)
     registrar(db, current_user, 'CREAR_INCIDENCIA_MANUAL', 'incidencias',

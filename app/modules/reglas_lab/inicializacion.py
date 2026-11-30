@@ -129,8 +129,8 @@ def initialize_reglas_lab() -> None:
         'protocol_id': 'INTEGER', 'source_page': 'INTEGER', 'source_text': 'VARCHAR(1000)',
     })
     add_missing_columns('lab_incident_faults', {'detail': 'VARCHAR(40)', 'practice_rule_id': 'INTEGER'})
-    add_missing_columns('lab_workshops', {'campus_id': 'INTEGER'})
-    add_missing_columns('users', {'workshop_id': 'INTEGER'})
+    add_missing_columns('lab_workshops', {'campus_id': 'INTEGER', 'telegram_chat_id': 'VARCHAR(64)'})
+    add_missing_columns('users', {'workshop_id': 'INTEGER', 'telegram_chat_id': 'VARCHAR(64)'})
     add_missing_columns('activity_logs', {'user_name': 'VARCHAR(120)', 'description': 'VARCHAR(500)'})
     add_missing_columns('lab_practice_sessions', {'rules_snapshot': 'JSON'})
     add_missing_columns('lab_persona_rostros', {'escalas': 'BLOB'})
@@ -143,7 +143,7 @@ def initialize_reglas_lab() -> None:
         'camera_name': 'VARCHAR(120)', 'workshop_name': 'VARCHAR(120)', 'laboratory_type': 'VARCHAR(20)',
         'session_id': 'INTEGER',
         'persona_id': 'INTEGER', 'persona_nombre': 'VARCHAR(160)', 'identidad_metodo': 'VARCHAR(20)',
-        'similitud': 'FLOAT', 'practice_rule_id': 'INTEGER',
+        'similitud': 'FLOAT', 'practice_rule_id': 'INTEGER', 'telegram_escalado_en': 'DATETIME',
     })
     with SessionLocal() as db:
         snapshot_incident_names(db)

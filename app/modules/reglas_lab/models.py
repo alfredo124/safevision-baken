@@ -28,6 +28,8 @@ class Workshop(Base):
     description = Column(String(500), nullable=True)
     # Local donde está el laboratorio. None en laboratorios creados antes de registrar locales.
     campus_id = Column(Integer, ForeignKey('lab_campuses.id'), nullable=True, index=True)
+    # Grupo o chat de Telegram que recibe las alertas del laboratorio (app/core/notificaciones.py).
+    telegram_chat_id = Column(String(64), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
@@ -200,6 +202,8 @@ class Incident(Base):
     identidad_metodo = Column(String(20), nullable=True)  # rostro | posicion | probable | manual
     similitud = Column(Float, nullable=True)  # similitud coseno del rostro (solo con método rostro)
     practice_rule_id = Column(Integer, nullable=True, index=True)  # regla de la práctica (lab_practice_rules)
+    # Cuándo se avisó por Telegram al administrador que seguía sin validar (no se repite el aviso).
+    telegram_escalado_en = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
@@ -373,3 +377,21 @@ class IncidentFault(Base):
     practice_rule_id = Column(Integer, nullable=True, index=True)
     detected_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class Notificacion(Base):
+    """Mensaje de Telegram enviado (o que falló): registro para revisar los avisos en la Bitácora.
+    Solo texto: nunca capturas ni rostros."""
+    __tablename__ = 'lab_notificaciones'
+
+    id = Column(Integer, primary_key=True, index=True)
+    tipo = Column(String(20), nullable=False)  # ALERTA | SIN_VALIDAR | PRACTICA | PRUEBA
+    workshop_id = Column(Integer, nullable=True, index=True)
+    destino = Column(String(20), nullable=False)  # LABORATORIO | ADMINISTRADOR (.env) | PERSONA (usuario)
+    chat_id = Column(String(64), nullable=False)
+    codigos = Column(String(500), nullable=True)  # incidencias incluidas, separadas por comas
+    texto = Column(String(4000), nullable=False)
+    enviado = Column(Boolean, nullable=False, default=False)
+    intentos = Column(Integer, nullable=False, default=0)
+    error = Column(String(300), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), index=True)

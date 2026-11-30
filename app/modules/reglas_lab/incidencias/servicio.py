@@ -60,9 +60,23 @@ def rules_for_camera(db: Session, camera_id: int) -> CameraRules | None:
 
 
 def new_incident_code(now: datetime | None = None) -> str:
-    now = now or datetime.now(timezone.utc)
-    # Fecha local en el código: una alerta de las 20:00 del 29 es del 29 (en UTC ya sería el 30).
-    return f'INC-{now.astimezone():%Y%m%d}-{uuid4().hex[:8].upper()}'
+    """Código provisional, único, hasta tener el id (ver codigo_incidencia). `now` se conserva por compatibilidad."""
+    return f'TMP-{uuid4().hex.upper()}'
+
+
+def codigo_incidencia(incident_id: int) -> str:
+    """Código de una incidencia: INC- y su número correlativo (INC-00123). Corto y fácil de seguir: el número
+    es el id de la base, así nunca se repite. Las incidencias anteriores al 2026-11-29 conservan su código
+    (INC-AAAAMMDD-XXXX): figura en reportes ya emitidos y cambiarlo haría fallar su verificación."""
+    return f'INC-{incident_id:05d}'
+
+
+def asignar_codigo(db: Session, incident: models.Incident) -> str:
+    """Tras agregar la incidencia: obtiene su id (flush) y le pone su código definitivo. No hace commit."""
+    if incident.id is None:
+        db.flush()
+    incident.code = codigo_incidencia(incident.id)
+    return incident.code
 
 
 SEVERITY_ORDER = {'CRÍTICO': 3, 'ALTO': 2, 'MEDIO': 1}
@@ -161,6 +175,7 @@ def record_system_fault(
     session_id = session.id if session else None
     practice_rule_id = regla_de_practica(db, session_id, event.equipment_id)  # la regla incumplida
     incident = _open_alert_for(db, camera_id, event, now, window, session_id)
+    nueva = False
     equipment = db.query(models.SafetyEquipment).filter_by(id=event.equipment_id).first()
     if incident is not None and any(f.equipment_id == event.equipment_id and f.detail == event.detail
                                     for f in incident_faults(db, incident)):
@@ -194,6 +209,8 @@ def record_system_fault(
         )
         db.add(incident)
         db.flush()
+        asignar_codigo(db, incident)
+        nueva = True
     if incident.persona_id is None and event.persona_id is not None:
         # Se reconoció a la persona (al crear la alerta o en una falta posterior de la misma alerta).
         incident.persona_id = event.persona_id
@@ -224,6 +241,10 @@ def record_system_fault(
     db.commit()
     db.refresh(incident)
     events.notify('incidents')  # las alertas aparecen al instante en todas las pantallas
+    if nueva:
+        # Aviso por Telegram al grupo del laboratorio (agrupado y en segundo plano: no frena el análisis).
+        from app.core import notificaciones
+        notificaciones.alerta_nueva(workshop_id, incident.id)
     return incident
 
 
@@ -232,13 +253,14 @@ create_system_incident = record_system_fault
 
 
 def escalation_seconds() -> float:
-    """Tras este tiempo sin respuesta, una alerta pendiente se avisa al administrador.
-    Nunca se confirma sola. SAFEVISION_ESCALAR_MIN (minutos, por defecto 5)."""
+    """Tras este tiempo sin respuesta, una alerta pendiente se avisa al administrador (en pantalla y por
+    Telegram). Nunca se confirma sola. SAFEVISION_ESCALAR_MIN (minutos, por defecto 1: en una práctica
+    5 minutos sin atender una falta es demasiado)."""
     import os
     try:
-        return max(0.0, float(os.environ.get('SAFEVISION_ESCALAR_MIN', '5')) * 60)
+        return max(0.0, float(os.environ.get('SAFEVISION_ESCALAR_MIN', '1')) * 60)
     except ValueError:
-        return 300.0
+        return 60.0
 
 
 def active_camera(db: Session, camera_id: int) -> Camera | None:

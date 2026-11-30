@@ -96,6 +96,9 @@ def migrate_camera_schema():
     if os.environ.get('SAFEVISION_REANUDAR', '1') != '0':
         reanudar_practicas_en_segundo_plano()
     latido.iniciar()
+    # Telegram: aviso al administrador de las alertas sin validar (no hace nada si Telegram está apagado).
+    from app.core import notificaciones
+    notificaciones.iniciar_vigilante()
 
 @app.get("/health")
 def health_check():

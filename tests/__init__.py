@@ -7,3 +7,7 @@ os.environ['LOCAL_DATABASE_URL'] = f'sqlite:///{_TEST_DB}'
 os.environ['SAFEVISION_CAPTURE_DIR'] = os.path.join(os.path.dirname(_TEST_DB), 'capturas')
 # Al arrancar la app en las pruebas no se retoman prácticas (cargaría los modelos de YOLO).
 os.environ['SAFEVISION_REANUDAR'] = '0'
+# Las pruebas nunca envían mensajes reales (aunque el .env local tenga Telegram activo).
+os.environ['TELEGRAM_ACTIVO'] = '0'
+os.environ['TELEGRAM_BOT_TOKEN'] = ''
+os.environ['TELEGRAM_CHAT_ADMIN'] = ''

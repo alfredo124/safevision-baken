@@ -247,7 +247,9 @@ Si prefieres activar el entorno (`.\.venv\Scripts\Activate.ps1`) y PowerShell lo
 ## Configuración avanzada
 
 ### Configuración opcional
-Las variables están documentadas en `.env.example` y se activan quitando `rem` en `iniciar.bat`. Las más útiles:
+Las variables están documentadas en `.env.example`. Copia ese archivo como `.env` (en la carpeta del backend) y
+completa lo que necesites: el servidor lo lee al arrancar. También se pueden definir en el sistema o con `set` en
+`iniciar.bat`; esas tienen prioridad sobre el `.env`. El `.env` no se sube a Git. Las más útiles:
 - `SAFEVISION_MAX_FPS`: análisis por segundo y cámara. **Sin definir, es automático**: al iniciar la primera
   práctica se cronometra el análisis en ese PC (2 en un PC lento, 3-4 con una CPU potente, 5 con GPU). El equipo
   detectado y el límite se ven en el control de práctica. Pon un número solo para fijarlo a mano.
@@ -255,7 +257,62 @@ Las variables están documentadas en `.env.example` y se activan quitando `rem` 
   videos etiquetados del equipo, 480 y 640 dan exactamente las mismas faltas y falsas alarmas, y 480 es más rápido.
 - `SAFEVISION_ANALISIS_SIMULTANEOS`: cámaras que analizan a la vez. **Sin definir, es automático** (ver
   abajo). Pon un número solo para fijarlo a mano.
-- `SAFEVISION_ESCALAR_MIN`: minutos sin respuesta antes de avisar al administrador (5 por defecto).
+- `SAFEVISION_ESCALAR_MIN`: minutos sin respuesta antes de avisar al administrador (1 por defecto desde el
+  2026-11-29; antes 5, demasiado para una práctica).
+- `SAFEVISION_SESION_HORAS`: horas que dura la sesión de un usuario (10 por defecto).
+
+### Notificaciones por Telegram
+Las alertas de EPP pueden llegar al celular de los encargados por Telegram. Es opcional: si está apagado o falta el
+token, SafeVision funciona igual y no envía nada.
+
+**Qué se envía** (solo texto: nunca capturas ni rostros):
+- **Alerta nueva** al grupo del laboratorio:
+  `⚠️ INC-00123 · Laboratorio de Química · Cámara Mesa 2` / `Faltan: Guantes, Lentes · Gravedad: ALTO · 16:42` /
+  `Valide la alerta en SafeVision.` Si hay varias alertas seguidas en el mismo laboratorio, van juntas en un solo
+  mensaje (como máximo uno cada 30 s): Telegram limita los mensajes por minuto en un grupo.
+- **Alerta sin validar** pasado `SAFEVISION_ESCALAR_MIN` (1 min), en privado, con el laboratorio y el código: al
+  chat de `TELEGRAM_CHAT_ADMIN` y a cada usuario con su **ID de Telegram** guardado en **Usuarios** (el administrador
+  recibe las de todos los laboratorios; el encargado, solo las del suyo). Un mismo chat recibe un solo mensaje.
+  Cada alerta se avisa una sola vez. A partir de `TELEGRAM_ANTIGUA_MIN` (5 min) una alerta se considera
+  antigua y ya no se avisa: tras un apagón o al activar Telegram no llega una avalancha de avisos viejos.
+- **Inicio y fin de cada práctica** al grupo del laboratorio.
+- El nombre de la persona identificada **no** se incluye, salvo con `TELEGRAM_INCLUIR_NOMBRE=true`.
+
+**Configurarlo paso a paso:**
+1. **Crear el bot.** En Telegram, abre **@BotFather**, envía `/newbot`, elige un nombre y un usuario que termine en
+   `bot`. BotFather responde con el **token** (algo como `7012345678:AAH...`). Es secreto: no lo compartas.
+2. **Crear el `.env`.** Copia `.env.example` como `.env` en la carpeta del backend y completa:
+   ```
+   TELEGRAM_ACTIVO=true
+   TELEGRAM_BOT_TOKEN=7012345678:AAH...
+   TELEGRAM_CHAT_ADMIN=123456789
+   ```
+3. **Obtener el chat_id de un grupo** (uno por laboratorio):
+   - Crea el grupo con los encargados y **agrega el bot** como miembro.
+   - Escribe cualquier mensaje en el grupo (por ejemplo `/hola`). Si el bot no lo ve, en @BotFather usa
+     `/setprivacy`, elige el bot y ponlo en `Disable`; luego escribe de nuevo.
+   - Abre en el navegador `https://api.telegram.org/bot<TOKEN>/getUpdates` (con tu token) y busca
+     `"chat":{"id":-100...`. Ese número (con el signo menos) es el **chat_id** del grupo.
+4. **Obtener tu chat_id personal** (para `TELEGRAM_CHAT_ADMIN` o el ID de Telegram de un usuario): escríbele al bot
+   en privado (`/start`) y busca en la misma página `getUpdates` el `"chat":{"id":...` de tu mensaje (un número
+   positivo). Otra forma: escribir a `@userinfobot`. Es un número, no el `@usuario`, y la persona debe haber pulsado
+   **Iniciar** en el bot (Telegram no deja que un bot escriba primero).
+5. **Reinicia el backend** para que lea el `.env`.
+6. En SafeVision, como administrador: **Configurar Reglas**, elige el laboratorio y, en **Avisos por Telegram**,
+   pega el chat_id del grupo (con el signo menos), **Guardar** y **Enviar mensaje de prueba**: la pantalla dice si
+   llegó o el error de Telegram (por ejemplo `chat not found` si el bot no está en el grupo). Al crear un
+   laboratorio nuevo se configura ahí mismo. **Bitácora > Notificaciones** muestra todos los laboratorios, quién
+   recibe avisos en privado y los avisos enviados o fallidos.
+7. Opcional: en **Usuarios**, edita a cada encargado o administrador y guarda su **ID de Telegram**; el botón
+   **Enviar mensaje de prueba a su Telegram** confirma que le llega.
+
+Si después se nombra administrador a alguien en el grupo o se cambia su configuración, Telegram puede convertirlo
+en **supergrupo** y darle un número nuevo que empieza con `-100`. Si los mensajes dejan de llegar, repite el
+`getUpdates` y guarda el número nuevo.
+
+Otras opciones: `TELEGRAM_AGRUPAR_SEG` (segundos entre mensajes de un laboratorio, 30). Los envíos van en segundo
+plano con un timeout de 5 s y un reintento, así nunca frenan el análisis de video. Los cambios de chat quedan en la
+bitácora.
 
 ### Rendimiento: por qué una cámara va lenta
 El video de todas las cámaras va siempre fluido; lo que se reparte es el **análisis** (recuadros y alertas).
@@ -428,7 +485,8 @@ python tools/aplicar_reglamento.py quimica-v3.1 --taller 2 --confirmar
 - Cada falta confirmada por el motor crea una incidencia `PENDIENTE` del sistema, con el código de regla vigente y una captura en `capturas/` (ignorada por Git) con la cabeza de **todas** las personas cubierta. El video no se graba: solo se escribe esa captura.
 - `GET /modules/reglas_lab/incidents/{id}/capture`: la captura, solo para quien puede ver ese taller.
 - Las reglas se leen al iniciar el monitoreo; si se cambian, detener e iniciar de nuevo.
-- Si una alerta sigue pendiente más de `SAFEVISION_ESCALAR_MIN` minutos (por defecto 5), se marca para el administrador; nunca se confirma sola.
+- Si una alerta sigue pendiente más de `SAFEVISION_ESCALAR_MIN` minutos (por defecto 1), se marca para el administrador (y se le avisa por Telegram si está configurado); nunca se confirma sola.
+- Cada incidencia tiene un código correlativo, `INC-00123` (el número es su id). Las anteriores al 2026-11-29 conservan su código con fecha, porque figura en reportes ya emitidos.
 - Las cámaras en vivo (webcam, RTSP) se reconectan solas hasta 2 minutos; durante el corte no se analiza ni se generan alertas.
 - `SAFEVISION_CAPTURE_DIR` cambia la carpeta de capturas. **Al probar con una copia de la base, usa siempre otra carpeta**: borrar o descartar en la copia borraría las capturas reales.
 - Las incidencias, faltas y capturas se conservan siempre: iniciar o detener una práctica no borra nada (la antigua fase de prueba con `clear_previous` se eliminó el 2026-11-12). Solo al **descartar** una alerta se borran sus imágenes.

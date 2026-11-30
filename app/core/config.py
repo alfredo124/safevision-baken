@@ -1,5 +1,41 @@
-"""Configuración por variables de entorno (sin secretos escritos en el código)."""
+"""Configuración por variables de entorno (sin secretos escritos en el código).
+
+Las variables se pueden definir en el sistema, en los .bat de inicio o en el archivo .env de la raíz del
+backend (ver .env.example). El .env se lee al importar la app (app/__init__.py) y nunca pisa una variable
+que ya esté definida.
+"""
 import os
+from pathlib import Path
+
+ENV_FILE = Path(__file__).resolve().parents[2] / '.env'
+
+
+def cargar_env(ruta: Path | str | None = None) -> int:
+    """Lee un archivo .env (NOMBRE=valor por línea; # comenta) sin pisar variables ya definidas.
+    Biblioteca estándar: no hace falta python-dotenv. Devuelve cuántas variables definió."""
+    archivo = Path(ruta) if ruta else ENV_FILE
+    try:
+        lineas = archivo.read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        return 0
+    definidas = 0
+    for linea in lineas:
+        linea = linea.strip()
+        if not linea or linea.startswith('#') or '=' not in linea:
+            continue
+        nombre, valor = linea.split('=', 1)
+        nombre = nombre.strip()
+        if nombre.startswith('export '):
+            nombre = nombre[len('export '):].strip()
+        valor = valor.strip()
+        if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in '\'"':
+            valor = valor[1:-1]
+        elif ' #' in valor:  # comentario al final de la línea (sin comillas)
+            valor = valor.split(' #', 1)[0].rstrip()
+        if nombre and nombre not in os.environ:
+            os.environ[nombre] = valor
+            definidas += 1
+    return definidas
 
 # Orígenes de la red local: el propio equipo y las IP privadas (LAN), con cualquier puerto.
 LAN_ORIGIN_REGEX = (
@@ -203,3 +239,45 @@ def track_buffer_segundos() -> float:
     ByteTrack lo cuenta en análisis, no en segundos: se convierte con la frecuencia de análisis.
     SAFEVISION_TRACK_BUFFER_S."""
     return _env_float('SAFEVISION_TRACK_BUFFER_S', 10.0)
+
+
+# --- Notificaciones por Telegram (app/core/notificaciones.py) ---------------------------------------
+
+def _env_bool(name: str, default: bool) -> bool:
+    valor = os.environ.get(name)
+    if valor is None or not valor.strip():
+        return default
+    return valor.strip().lower() in ('1', 'true', 'si', 'sí', 'yes')
+
+
+def telegram_token() -> str:
+    """Token del bot (de @BotFather). Nunca se escribe en el código ni se devuelve por la API."""
+    return os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+
+
+def telegram_activo() -> bool:
+    """TELEGRAM_ACTIVO=true y con token: se envían avisos. Si no, el sistema funciona igual sin enviar nada."""
+    return _env_bool('TELEGRAM_ACTIVO', False) and bool(telegram_token())
+
+
+def telegram_chat_admin() -> str:
+    """Chat del administrador: recibe las alertas sin validar pasado el plazo (SAFEVISION_ESCALAR_MIN)."""
+    return os.environ.get('TELEGRAM_CHAT_ADMIN', '').strip()
+
+
+def telegram_incluir_nombre() -> bool:
+    """Incluir el nombre de la persona identificada en los mensajes (false por defecto: privacidad)."""
+    return _env_bool('TELEGRAM_INCLUIR_NOMBRE', False)
+
+
+def telegram_antigua_minutos() -> float:
+    """Una alerta sin validar se avisa al administrador solo si tiene menos de estos minutos: más antigua ya
+    no se avisa (p. ej. tras un apagón o al activar Telegram, no llega una avalancha de avisos viejos).
+    TELEGRAM_ANTIGUA_MIN, 5 por defecto (el aviso sale al minuto y se revisa cada 15 s)."""
+    return max(0.5, _env_float('TELEGRAM_ANTIGUA_MIN', 5.0))
+
+
+def telegram_agrupar_segundos() -> float:
+    """Mínimo entre dos mensajes de alertas al mismo laboratorio: las alertas seguidas se agrupan en un
+    solo mensaje (Telegram limita los mensajes por minuto en un grupo). TELEGRAM_AGRUPAR_SEG, 30."""
+    return max(1.0, _env_float('TELEGRAM_AGRUPAR_SEG', 30.0))

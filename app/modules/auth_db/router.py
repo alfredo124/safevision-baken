@@ -51,6 +51,7 @@ def _user_response(db: Session, user: models.User) -> dict:
         'workshop_id': workshop.id if workshop else None, 'workshop_name': workshop.name if workshop else None,
         'laboratory_type': workshop.laboratory_type if workshop else None,
         'campus_id': campus.id if campus else None, 'campus_name': campus.name if campus else None,
+        'telegram_chat_id': user.telegram_chat_id,
     }
 
 
@@ -145,6 +146,7 @@ def create_user(user: schemas.UserCreate, db: Session = Depends(get_db), _admin=
     db_user = models.User(
         username=user.username, full_name=user.full_name.strip(), dni=user.dni, phone=user.phone,
         email=user.email, role=role, workshop_id=workshop_id, is_active=True, hashed_password=_hash(user.password),
+        telegram_chat_id=user.telegram_chat_id,
     )
     db.add(db_user)
     db.commit()
