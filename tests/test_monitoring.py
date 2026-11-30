@@ -284,7 +284,7 @@ class IncidentTimezoneTest(unittest.TestCase):
 
 class ReconnectTest(unittest.TestCase):
     def test_live_camera_reconnects_without_analysing_during_outage(self):
-        from app.modules.ai_vision import services
+        from app.modules.ai_vision.services import captura
 
         class DroppingCapture(FakeCapture):
             def __init__(self, reads_before_drop):
@@ -314,7 +314,7 @@ class ReconnectTest(unittest.TestCase):
             return DroppingCapture(reads_before_drop=None), False
 
         processor = VideoStreamProcessor(capture_factory=factory, pipeline_factory=FakePipeline)
-        with unittest.mock.patch.object(services, 'RECONNECT_MAX_WAIT', 0.2),                 unittest.mock.patch.object(services, 'RECONNECT_FIRST_WAIT', 2.5):
+        with unittest.mock.patch.object(captura, 'RECONNECT_MAX_WAIT', 0.2),                 unittest.mock.patch.object(captura, 'RECONNECT_FIRST_WAIT', 2.5):
             processor.start_monitoring(1, 'webcam', [models_rule('guantes', 'manos', 'gloves')], lambda *a: None,
                                        config=FAST)
             self.assertTrue(wait_until(lambda: processor.streams[1].reconnecting, timeout=5))

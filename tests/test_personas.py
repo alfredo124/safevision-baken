@@ -264,7 +264,7 @@ class IdentificarTest(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from app.modules.ai_vision import diagnostico_rostros as diag
+        from app.modules.ai_vision.rostros import diagnostico as diag
 
         class Servicio:
             def detectar_rostros(self, imagen):

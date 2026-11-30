@@ -7,8 +7,6 @@
 """
 from datetime import datetime
 
-from sqlalchemy.orm import Session
-
 from app.core.database import Base, SessionLocal, add_missing_columns, engine
 from app.modules.ai_vision.models import Camera
 from app.modules.reglas_lab.models import SafetyEquipment, Workshop, WorkshopCamera, WorkshopEquipmentRule
@@ -148,14 +146,14 @@ def initialize_reglas_lab() -> None:
     with SessionLocal() as db:
         snapshot_incident_names(db)
         # Prácticas anteriores a la tabla de reglas: sus reglas salen de la copia JSON y se enlazan sus faltas.
-        from app.modules.reglas_lab.practicas.sesiones import completar_reglas_de_practicas
+        from app.modules.reglas_lab.practicas.reglas_practica import completar_reglas_de_practicas
         completar_reglas_de_practicas(db)
         completar_laboratorios_de_personas(db)
         migrar_diagnosticos_de_rostros(db)
         # El análisis vive en memoria: una práctica abierta al apagar el servidor se retoma si fue un
         # reinicio corto (solo el botón la finaliza); si estuvo apagado mucho tiempo, se cierra.
         from app.core import latido
-        from app.modules.reglas_lab.practicas.sesiones import preparar_reanudacion
+        from app.modules.reglas_lab.practicas.reanudacion import preparar_reanudacion
         global _por_reanudar, _apagado_desde
         _apagado_desde = latido.leer()
         import os

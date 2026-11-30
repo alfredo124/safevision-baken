@@ -115,7 +115,7 @@ class ProtocoloPDFTest(unittest.TestCase):
             self.assertEqual(guardado.version, '2.0')
 
     def test_aplicar_guarda_el_pdf_como_respaldo_de_las_reglas_y_de_la_practica(self):
-        from app.modules.reglas_lab.practicas import sesiones
+        from app.modules.reglas_lab.practicas import reglas_practica, sesiones
         lab = f'{LAB}/workshops/{self.fisica2}'
         v1 = pdf_con_texto(PROTOCOLO_FISICA)
         leido = self._leer(self.fisica2, v1, self.f2, 'Protocolo Física.pdf').json()
@@ -144,7 +144,7 @@ class ProtocoloPDFTest(unittest.TestCase):
         # La práctica cita el protocolo vigente.
         with database.SessionLocal() as db:
             sesion = sesiones.start_session(db, db.get(models.Workshop, self.fisica2), None)
-            self.assertEqual(sesiones.session_protocols(sesion)[0]['sha256'], leido['sha256'])
+            self.assertEqual(reglas_practica.session_protocols(sesion)[0]['sha256'], leido['sha256'])
             self.assertEqual(sesion.rules_snapshot[-1]['rules'][0]['pagina'], 1)
 
         # Guardar sin protocolo (p. ej. cambiar cámaras) conserva el respaldo de cada regla.
@@ -168,7 +168,7 @@ class ProtocoloPDFTest(unittest.TestCase):
         self.assertEqual([(p['version'], p['vigente']) for p in historial], [('2.1', True), ('2.0', False)])
         with database.SessionLocal() as db:
             sesion = sesiones.open_session_for(db, self.fisica2)
-            self.assertEqual([p['version'] for p in sesiones.session_protocols(sesion)], ['2.0', '2.1'])
+            self.assertEqual([p['version'] for p in reglas_practica.session_protocols(sesion)], ['2.0', '2.1'])
             sesiones.end_session(db, self.fisica2, None)
             # El reporte SST cita los protocolos de la práctica (huella versión 3; la 2 no los incluye).
             from datetime import timedelta

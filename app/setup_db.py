@@ -8,8 +8,8 @@ if PROJECT_ROOT not in sys.path:
 
 from sqlalchemy import create_engine
 from app.core.database import Base, SQLALCHEMY_DATABASE_URL, DATABASE_PATH
-from app.modules.auth_db.models import User, ActivityLog
-from app.modules.ai_vision.models import Camera
+from app.modules.auth_db.models import User, ActivityLog  # noqa: F401  importarlas registra las tablas en Base
+from app.modules.ai_vision.models import Camera  # noqa: F401
 from app.core.security import get_password_hash
 
 def reset_and_seed():

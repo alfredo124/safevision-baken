@@ -10,7 +10,8 @@ from app.core.security import create_access_token
 from app.main import app
 from app.modules.ai_vision.models import Camera
 from app.modules.reglas_lab import models
-from app.modules.reglas_lab.practicas import sesiones
+from app.modules.reglas_lab.comun import en_utc
+from app.modules.reglas_lab.practicas import reanudacion, sesiones
 from app.modules.reglas_lab.cumplimiento.motor import ViolationEvent
 from app.modules.reglas_lab.incidencias.servicio import record_system_fault
 from tests.ayuda import encargado_con_laboratorio
@@ -120,10 +121,10 @@ class SesionesTest(unittest.TestCase):
             db.add(models.Incident(code='INC-SES-INT', workshop_id=self.lab_otro, camera_id=self.cam, title='t',
                                    description='d', severity='ALTO', occurred_at=ultima, session_id=sesion.id))
             db.commit()
-            self.assertGreaterEqual(sesiones.close_interrupted_sessions(db), 1)
+            self.assertGreaterEqual(reanudacion.close_interrupted_sessions(db), 1)
             db.refresh(sesion)
             self.assertEqual(sesion.end_reason, 'INTERRUMPIDA')
-            self.assertAlmostEqual(sesiones._utc(sesion.ended_at).timestamp(), ultima.timestamp(), delta=1)
+            self.assertAlmostEqual(en_utc(sesion.ended_at).timestamp(), ultima.timestamp(), delta=1)
 
     def test_reinicio_corto_retoma_la_practica_y_largo_la_cierra(self):
         """2026-11-29: solo el botón inicia y finaliza la práctica; un reinicio corto del servidor la retoma."""
@@ -134,19 +135,19 @@ class SesionesTest(unittest.TestCase):
             sesion = sesiones.start_session(db, workshop, None)
             sesion.started_at = datetime.now(timezone.utc) - timedelta(hours=10)
             db.commit()
-            retomadas = sesiones.preparar_reanudacion(db, ultimo_latido=ahora - 20, ahora=ahora, max_minutos=30)
+            retomadas = reanudacion.preparar_reanudacion(db, ultimo_latido=ahora - 20, ahora=ahora, max_minutos=30)
             self.assertIn(sesion.id, [s.id for s in retomadas])
             db.refresh(sesion)
             self.assertIsNone(sesion.ended_at)  # sigue abierta: se retoma
             # Apagado toda la noche: se cierra como interrumpida a la hora del último latido.
-            retomadas = sesiones.preparar_reanudacion(db, ultimo_latido=ahora - 8 * 3600, ahora=ahora, max_minutos=30)
+            retomadas = reanudacion.preparar_reanudacion(db, ultimo_latido=ahora - 8 * 3600, ahora=ahora, max_minutos=30)
             self.assertNotIn(sesion.id, [s.id for s in retomadas])
             db.refresh(sesion)
             self.assertEqual(sesion.end_reason, 'INTERRUMPIDA')
-            self.assertAlmostEqual(sesiones._utc(sesion.ended_at).timestamp(), ahora - 8 * 3600, delta=1)
+            self.assertAlmostEqual(en_utc(sesion.ended_at).timestamp(), ahora - 8 * 3600, delta=1)
             # Sin latido (no se sabe cuánto estuvo apagado): también se cierra.
             otra = sesiones.start_session(db, workshop, None)
-            self.assertEqual(sesiones.preparar_reanudacion(db, ultimo_latido=None, ahora=ahora, max_minutos=30), [])
+            self.assertEqual(reanudacion.preparar_reanudacion(db, ultimo_latido=None, ahora=ahora, max_minutos=30), [])
             db.refresh(otra)
             self.assertEqual(otra.end_reason, 'INTERRUMPIDA')
 

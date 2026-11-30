@@ -112,7 +112,7 @@ class WebSocketTest(unittest.TestCase):
             camera_id = camera.id
         token = create_access_token({'sub': 'admin_test', 'role': 'ADMINISTRADOR'})
         overlay = {'camera_id': camera_id, 'analysis_id': 7, 'monitoring': True, 'people': [], 'frame_size': [640, 480]}
-        with mock.patch('app.modules.ai_vision.router.video_processor') as processor:
+        with mock.patch('app.modules.ai_vision.router_websockets.video_processor') as processor:
             processor.latest_overlay.return_value = overlay
             processor.monitoring_status.return_value = {'sync_delay': 1.2, 'analysis_rate': 0.9, 'started_at': 1.0}
             with client.websocket_connect(f'/modules/ai_vision/ws/detections/{camera_id}?token={token}') as socket:
@@ -206,7 +206,7 @@ class WarmUpTest(unittest.TestCase):
             db.commit()
             camera_id = camera.id
         token = create_access_token({'sub': 'admin_test', 'role': 'ADMINISTRADOR'})
-        with mock.patch('app.modules.ai_vision.router.video_processor') as processor:
+        with mock.patch('app.modules.ai_vision.router_websockets.video_processor') as processor:
             processor.latest_overlay.return_value = None
             processor.monitoring_status.return_value = {'sync_delay': 2.5, 'analysis_rate': 0.3, 'started_at': 1.0}
             with client.websocket_connect(f'/modules/ai_vision/ws/detections/{camera_id}?token={token}') as socket:

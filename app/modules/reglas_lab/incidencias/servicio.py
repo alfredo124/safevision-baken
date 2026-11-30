@@ -16,6 +16,7 @@ from app.core import events
 from app.modules.ai_vision.models import Camera
 from app.modules.reglas_lab import models
 from app.modules.reglas_lab.cumplimiento.motor import DETAIL_COAT_OPEN, DETAIL_GOGGLES_OFF, EquipmentRule, ViolationEvent
+from app.modules.reglas_lab.cumplimiento.motor.geometria import iou
 
 # Texto de una falta según su detalle: el EPP falta o está mal puesto.
 DETAIL_TEXT = {DETAIL_COAT_OPEN: 'abierta (sin abotonar)', DETAIL_GOGGLES_OFF: 'fuera de los ojos'}
@@ -84,13 +85,6 @@ SEVERITY_ORDER = {'CRÍTICO': 3, 'ALTO': 2, 'MEDIO': 1}
 GROUP_SECONDS = 30.0
 
 
-def _iou(a, b) -> float:
-    width = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    height = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - width * height
-    return width * height / union if union > 0 else 0.0
-
-
 def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
@@ -149,7 +143,7 @@ def _open_alert_for(db: Session, camera_id: int, event: ViolationEvent, now: dat
                 return incident
             continue
         same_track = incident.track_id is not None and incident.track_id == event.track_id
-        same_box = bool(incident.bounding_box) and _iou(incident.bounding_box, event.person_box) >= 0.3
+        same_box = bool(incident.bounding_box) and iou(incident.bounding_box, event.person_box) >= 0.3
         if same_track or same_box:
             return incident
     return None
@@ -170,7 +164,8 @@ def record_system_fault(
     """
     now = datetime.now(timezone.utc)
     window = GROUP_SECONDS if group_seconds is None else group_seconds
-    from app.modules.reglas_lab.practicas.sesiones import open_session_for, regla_de_practica
+    from app.modules.reglas_lab.practicas.reglas_practica import regla_de_practica
+    from app.modules.reglas_lab.practicas.sesiones import open_session_for
     session = open_session_for(db, workshop_id)  # práctica en curso del laboratorio
     session_id = session.id if session else None
     practice_rule_id = regla_de_practica(db, session_id, event.equipment_id)  # la regla incumplida
@@ -243,7 +238,7 @@ def record_system_fault(
     events.notify('incidents')  # las alertas aparecen al instante en todas las pantallas
     if nueva:
         # Aviso por Telegram al grupo del laboratorio (agrupado y en segundo plano: no frena el análisis).
-        from app.core import notificaciones
+        from app.modules.reglas_lab import notificaciones
         notificaciones.alerta_nueva(workshop_id, incident.id)
     return incident
 

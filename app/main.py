@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.database import ensure_camera_schema
 from app.modules.auth_db.router import router as auth_router
 from app.modules.ai_vision.router import router as ai_vision_router
-from app.modules.ai_vision.router_cameras import router as ai_vision_cameras_router
+from app.modules.ai_vision.camaras.router import router as ai_vision_cameras_router
 from app.modules.reglas_lab.router import router as reglas_lab_router
 from app.modules.reglas_lab.inicializacion import initialize_reglas_lab
 
@@ -101,7 +101,7 @@ def migrate_camera_schema():
         video_processor.preparar_en_segundo_plano()
     latido.iniciar()
     # Telegram: aviso al administrador de las alertas sin validar (no hace nada si Telegram está apagado).
-    from app.core import notificaciones
+    from app.modules.reglas_lab import notificaciones
     notificaciones.iniciar_vigilante()
 
 @app.get("/health")
@@ -115,7 +115,8 @@ def descargar_certificado():
     from pathlib import Path
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
-    path = Path(__file__).resolve().parents[1] / 'certs' / 'ca.crt'
+    from app.core.config import PROJECT_ROOT
+    path = PROJECT_ROOT / 'certs' / 'ca.crt'
     if not path.is_file():
         raise HTTPException(status_code=404, detail='Ejecuta tools/crear_certificado.py')
     return FileResponse(path, media_type='application/x-x509-ca-cert', filename='SafeVision-LAN.crt')

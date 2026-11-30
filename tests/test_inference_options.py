@@ -32,7 +32,7 @@ class PredictOptionsTest(unittest.TestCase):
         """480 desde el 2026-11-12 (antes 640, el del entrenamiento): con los videos etiquetados da las mismas
         faltas y falsas alarmas que 640 y permite analizar varias cámaras por turnos cada ~3 s."""
         import os
-        from app.modules.ai_vision.services import _image_size_from_env
+        from app.modules.ai_vision.services.ajustes import _image_size_from_env
         with mock.patch.dict(os.environ):
             os.environ.pop('SAFEVISION_IMGSZ', None)
             self.assertEqual(_image_size_from_env(), 480)  # el procesador real: test_multicliente

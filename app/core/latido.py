@@ -2,7 +2,7 @@
 
 Se guarda cada LATIDO_SEGUNDOS en un archivo junto a la base de datos. Al arrancar sirve para saber cuánto
 tiempo estuvo apagado el servidor: si fue un reinicio corto, la práctica en curso se retoma; si estuvo
-apagado mucho tiempo, se cierra como interrumpida (ver practicas/sesiones.py, preparar_reanudacion).
+apagado mucho tiempo, se cierra como interrumpida (ver practicas/reanudacion.py, preparar_reanudacion).
 """
 from __future__ import annotations
 

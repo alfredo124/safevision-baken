@@ -9,12 +9,15 @@ lento, así que cada análisis pasó de ~0,5 s a 20-70 s: 0,01 análisis/s por c
 alerta. Con los videos a 15 fps y 640 px: 0,42 análisis/s por cámara, video en tiempo real y
 alertas normales. El análisis usa ~2 imágenes/s y la vista ~6-15, así que no se pierde nada.
 """
+
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
 import cv2
+
+from app.core.config import PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +34,6 @@ def max_side() -> int:
 # equipo que ejecuta el backend puede leer en tiempo real. Si el backend corre en otro PC (más o menos
 # potente), la copia se regenera desde el original al arrancar. Una copia por tamaño: se hace una vez.
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CARPETA_VIDEOS = PROJECT_ROOT / 'videos' / 'cameras'
 CARPETA_ORIGINALES = CARPETA_VIDEOS / 'originales'
 LADO_ORIGINAL = 4096  # "original": sin reducir (salvo videos enormes)
@@ -53,6 +55,16 @@ def lado_automatico() -> int:
         pass
     nucleos = performance.physical_cores()
     return 1280 if nucleos >= 6 else 960 if nucleos >= 4 else 640
+
+
+def lado_automatico_si_se_sabe() -> int | None:
+    """Para mostrar en pantalla, sin esperar: None mientras torch no esté cargado. Importarlo tarda ~10 s en
+    un PC lento y congelaría la lista de cámaras; el servidor lo carga al arrancar (preparar el análisis)."""
+    import os
+    import sys
+    if os.environ.get('SAFEVISION_VIDEO_MAX_LADO') or 'torch' in sys.modules:
+        return lado_automatico()
+    return None
 
 
 def lado_para(analysis_side: int | None) -> int:

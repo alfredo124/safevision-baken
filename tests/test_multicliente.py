@@ -10,6 +10,7 @@ from app.core import database
 from app.core.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.ai_vision import services
+from app.modules.ai_vision.services import ajustes, captura
 from app.modules.ai_vision.models import Camera
 from app.modules.auth_db.models import User, UserRole
 from tests.test_monitoring import make_processor, wait_until
@@ -22,7 +23,7 @@ def headers(username, role):
 class SnapshotLeaseTest(unittest.TestCase):
     def test_snapshot_keeps_camera_open_only_while_requested(self):
         processor = make_processor()
-        with mock.patch.object(services, 'SNAPSHOT_LEASE_SECONDS', 1.0):
+        with mock.patch.object(captura, 'SNAPSHOT_LEASE_SECONDS', 1.0):
             first = processor.snapshot(1, 'cam1')
             self.assertTrue(first and first[:2] == b'\xff\xd8', 'Devuelve un JPEG')
             self.assertEqual(len(processor.streams[1].subscriptions), 1)
@@ -108,7 +109,7 @@ class RolePermissionsTest(unittest.TestCase):
 
     def test_snapshot_endpoint_returns_jpeg_for_own_camera(self):
         processor = make_processor()
-        with mock.patch('app.modules.ai_vision.router.video_processor', processor):
+        with mock.patch('app.modules.ai_vision.router_video.video_processor', processor):
             response = self.client.get(f'/modules/ai_vision/snapshot/{self.chem}', headers=self.quimica)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers['content-type'], 'image/jpeg')
@@ -149,18 +150,18 @@ class PortabilityTest(unittest.TestCase):
     def test_max_fps_from_environment(self):
         import os
         with mock.patch.dict(os.environ, {'SAFEVISION_MAX_FPS': '5'}):
-            self.assertEqual(services._max_fps_from_env(), 5.0)
+            self.assertEqual(ajustes._max_fps_from_env(), 5.0)
         with mock.patch.dict(os.environ, {'SAFEVISION_MAX_FPS': 'abc'}):
-            self.assertEqual(services._max_fps_from_env(), 2.0)
+            self.assertEqual(ajustes._max_fps_from_env(), 2.0)
 
     def test_image_size_from_environment(self):
         import os
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('SAFEVISION_IMGSZ', None)
-            self.assertEqual(services._image_size_from_env(), 480, 'Por defecto 480 (2026-11-12)')
+            self.assertEqual(ajustes._image_size_from_env(), 480, 'Por defecto 480 (2026-11-12)')
             self.assertEqual(services.VideoStreamProcessor().image_size, 480)
         for value, expected in (('640', 640), ('500', 512), ('abc', 480), ('64', 320)):
             with mock.patch.dict(os.environ, {'SAFEVISION_IMGSZ': value}):
-                self.assertEqual(services._image_size_from_env(), expected, value)
+                self.assertEqual(ajustes._image_size_from_env(), expected, value)
         with mock.patch.dict(os.environ, {'SAFEVISION_IMGSZ': '640'}):
             self.assertEqual(services.VideoStreamProcessor().image_size, 640)

@@ -1,7 +1,10 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum
-from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
+"""Tablas de usuarios (con su rol y laboratorio) y de la bitácora de acciones."""
+
 import enum
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum
+
 from app.core.database import Base
 
 class UserRole(str, enum.Enum):

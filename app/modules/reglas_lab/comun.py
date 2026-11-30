@@ -1,25 +1,16 @@
-"""Piezas compartidas por los submódulos de reglas_lab: sesión de base de datos, permisos sobre un
+"""Piezas compartidas por los submódulos de reglas_lab: permisos sobre un
 laboratorio, fechas en UTC y tipos de datos comunes."""
+
 from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import HTTPException
 
-from app.core.database import SessionLocal
 from app.core.permisos import can_access_workshop
 from app.modules.reglas_lab import models
 
 LaboratoryType = Literal['QUIMICA', 'FISICA']
 Severity = Literal['CRÍTICO', 'ALTO', 'MEDIO']
-
-
-def get_db():
-    """Sesión de base de datos por petición (dependencia de FastAPI)."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def rol(current_user) -> str:
@@ -49,3 +40,10 @@ def naive_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def en_utc(value: datetime | None) -> datetime | None:
+    """Como as_utc, pero además convierte a UTC una fecha que ya trae otra zona."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)

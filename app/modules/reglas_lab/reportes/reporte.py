@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.modules.ai_vision.models import Camera
 from app.modules.auth_db.models import User
 from app.modules.reglas_lab import models
-from app.modules.reglas_lab.practicas.sesiones import current_protocol, reglas_aplicadas
+from app.modules.reglas_lab.practicas.reglas_practica import current_protocol, reglas_aplicadas
 
 SEVERITIES = ('CRÍTICO', 'ALTO', 'MEDIO')
 CONFIRMED = {'CONFIRMADA', 'ATENDIDO'}  # ATENDIDO: estado manual de datos anteriores

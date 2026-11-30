@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from app.core import database
 from app.core.security import create_access_token
 from app.main import app
-from app.modules.ai_vision import router_cameras, video_files
+from app.modules.ai_vision import video_files
+from app.modules.ai_vision.camaras import videos as videos_subidos
 from app.modules.ai_vision.video_files import needs_optimization, optimize_video, video_info
 
 
@@ -24,6 +25,20 @@ def video_de_prueba(path: Path, fps=60, size=(1280, 720), seconds=2):
         frame = np.full((size[1], size[0], 3), (index * 3) % 255, np.uint8)
         writer.write(frame)
     writer.release()
+
+
+class LadoEnPantallaTest(unittest.TestCase):
+    def test_la_lista_de_camaras_no_espera_a_cargar_torch(self):
+        """Importar torch tarda ~10 s en un PC lento: mientras no esté cargado, el lado no se informa."""
+        import os
+        import sys
+        with mock.patch.dict(sys.modules), mock.patch.dict(os.environ, {'SAFEVISION_VIDEO_MAX_LADO': ''}):
+            sys.modules.pop('torch', None)
+            with mock.patch.object(video_files, 'lado_automatico', side_effect=AssertionError('no debe calcular')):
+                self.assertIsNone(video_files.lado_automatico_si_se_sabe())
+            sys.modules['torch'] = mock.MagicMock()
+            with mock.patch.object(video_files, 'lado_automatico', return_value=960):
+                self.assertEqual(video_files.lado_automatico_si_se_sabe(), 960)
 
 
 class VideoFilesTest(unittest.TestCase):
@@ -76,7 +91,7 @@ class VideoFilesTest(unittest.TestCase):
         source = self.dir / 'celular.mp4'
         video_de_prueba(source)
         admin = {'Authorization': f"Bearer {create_access_token({'sub': 'admin_video', 'role': 'ADMINISTRADOR'})}"}
-        with TestClient(app) as client, carpetas, mock.patch.object(router_cameras, 'VIDEO_UPLOAD_DIR', subidos),                 mock.patch.dict('os.environ', {'SAFEVISION_VIDEO_MAX_LADO': '640'}):
+        with TestClient(app) as client, carpetas, mock.patch.object(videos_subidos, 'VIDEO_UPLOAD_DIR', subidos),                 mock.patch.dict('os.environ', {'SAFEVISION_VIDEO_MAX_LADO': '640'}):
             from tools.create_admin import create_admin
             create_admin('admin_video', 'admin-pass', 'Admin Video')
             response = self._subir(client, admin, source)
@@ -123,7 +138,7 @@ class VideoFilesTest(unittest.TestCase):
         video_de_prueba(primero)
         video_de_prueba(segundo, fps=30, size=(1920, 1080), seconds=1)
         admin = {'Authorization': f"Bearer {create_access_token({'sub': 'admin_video', 'role': 'ADMINISTRADOR'})}"}
-        with TestClient(app) as client, carpetas, mock.patch.object(router_cameras, 'VIDEO_UPLOAD_DIR', subidos),                 mock.patch.dict('os.environ', {'SAFEVISION_VIDEO_MAX_LADO': '640'}):
+        with TestClient(app) as client, carpetas, mock.patch.object(videos_subidos, 'VIDEO_UPLOAD_DIR', subidos),                 mock.patch.dict('os.environ', {'SAFEVISION_VIDEO_MAX_LADO': '640'}):
             from tools.create_admin import create_admin
             create_admin('admin_video', 'admin-pass', 'Admin Video')
             creada = self._subir(client, admin, primero).json()

@@ -68,7 +68,7 @@ class BrowserCameraApiTest(unittest.TestCase):
     def test_station_sends_frames_with_ack_and_snapshot_shows_them(self):
         camera = self._create().json()
         processor = services.VideoStreamProcessor()
-        with mock.patch('app.modules.ai_vision.router.video_processor', processor):
+        with mock.patch('app.modules.ai_vision.router_video.video_processor', processor):
             with self._ingest(camera['id'], self.quimica_token) as station:
                 station.send_bytes(jpeg(200))
                 self.assertEqual(station.receive_json()['ack'], 1)
@@ -117,9 +117,9 @@ class BrowserCameraApiTest(unittest.TestCase):
         """En Windows el video puede seguir abierto al eliminar la cámara: se responde 204 y se borra después."""
         import tempfile
         from pathlib import Path
-        from app.modules.ai_vision import router_cameras
+        from app.modules.ai_vision.camaras import videos as videos_subidos
         upload_dir = Path(tempfile.mkdtemp(prefix='safevision-tests-videos-'))  # nunca videos/ real
-        self.enterContext(mock.patch.object(router_cameras, 'VIDEO_UPLOAD_DIR', upload_dir))
+        self.enterContext(mock.patch.object(videos_subidos, 'VIDEO_UPLOAD_DIR', upload_dir))
         video = upload_dir / 'prueba.mp4'
         video.write_bytes(b'video')
         with database.SessionLocal() as db:

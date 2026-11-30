@@ -2,6 +2,7 @@
 reportes emitidos y verificación contra los datos actuales.
 
 Las URL no cambian: todas cuelgan de /modules/reglas_lab (ver reglas_lab/router.py)."""
+
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -9,10 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.bitacora import registrar
+from app.core.database import get_db
 from app.core.permisos import allowed_workshop_ids
 from app.modules.auth_db.dependencies import get_current_user
 from app.modules.reglas_lab import models
-from app.modules.reglas_lab.comun import as_utc, ensure_workshop_access, get_db
+from app.modules.reglas_lab.comun import as_utc, ensure_workshop_access
 from app.modules.reglas_lab.reportes import schemas
 
 router = APIRouter()

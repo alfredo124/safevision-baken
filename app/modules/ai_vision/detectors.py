@@ -4,12 +4,14 @@
   (el seguimiento con persist=True guarda estado y no debe mezclarse entre cámaras).
 - EPP: best.pt, compartido entre cámaras; su clase `person` se ignora.
 """
+
 from __future__ import annotations
 
 import threading
 from dataclasses import replace
 from pathlib import Path
 
+from app.core.config import PROJECT_ROOT
 from app.modules.reglas_lab.cumplimiento.motor import EquipmentDetection, FrameObservation, PersonDetection, torso_for_color
 
 # Píxel "claro": brillo (V de HSV, 0-255) alto y saturación baja, es decir blanco o gris claro.
@@ -37,8 +39,6 @@ def torso_light(frame, person: PersonDetection) -> float | None:
 
 def with_torso_light(frame, persons: list[PersonDetection]) -> list[PersonDetection]:
     return [replace(person, torso_light=torso_light(frame, person)) for person in persons]
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _model_path(name: str) -> str:

@@ -13,7 +13,7 @@ from app.modules.ai_vision.models import Camera
 from app.modules.reglas_lab import models
 from app.modules.reglas_lab.cumplimiento.motor import ViolationEvent
 from app.modules.reglas_lab.incidencias.servicio import record_system_fault
-from app.modules.reglas_lab.practicas import sesiones
+from app.modules.reglas_lab.practicas import reglas_practica, sesiones
 from tests.ayuda import encargado_con_laboratorio
 
 LAB = '/modules/reglas_lab'
@@ -95,8 +95,8 @@ class ReglasDePracticaTest(unittest.TestCase):
             db.add(models.IncidentFault(incident_id=incidente.id, equipment_id='guantes', severity='MEDIO',
                                         detected_at=inicio + timedelta(minutes=5)))
             db.commit()
-            sesiones.completar_reglas_de_practicas(db)
-            sesiones.completar_reglas_de_practicas(db)  # una segunda vez no duplica
+            reglas_practica.completar_reglas_de_practicas(db)
+            reglas_practica.completar_reglas_de_practicas(db)  # una segunda vez no duplica
             filas = db.query(models.PracticeRule).filter_by(session_id=sesion.id).all()
             self.assertEqual([(f.rule_code, f.severity) for f in filas], [('G-1', 'MEDIO')])
             self.assertEqual(db.get(models.Incident, incidente.id).practice_rule_id, filas[0].id)
@@ -112,6 +112,11 @@ class ReglasDePracticaTest(unittest.TestCase):
         mismo_codigo = self.client.post(f'{LAB}/equipment', headers=self.f,
                                         json={**nueva, 'id': 'careta-3', 'name': 'Pantalla', 'missing_code': 'err-careta'})
         self.assertEqual(mismo_codigo.status_code, 409)
+        # El catálogo es común a todas las pruebas: sin esta limpieza, la lectura del protocolo de Física
+        # (test_protocolo_pdf) asignaría la careta a esta regla si corre después.
+        with database.SessionLocal() as db:
+            db.query(models.SafetyEquipment).filter_by(id='careta-rp').delete()
+            db.commit()
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ la cara de la pose; si no hay puntos fiables, se cubre la parte superior de la c
 El detector de rostros llega con la Tarea 2B. El frame original nunca se escribe en
 disco: solo la versión enmascarada, y solo cuando se crea una incidencia.
 """
+
 from __future__ import annotations
 
 import os
@@ -13,9 +14,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from app.core.config import PROJECT_ROOT
 from app.modules.reglas_lab.cumplimiento.motor import PersonDetection
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # SAFEVISION_CAPTURE_DIR permite otra carpeta. Obligatorio al probar con una COPIA de la base:
 # si la copia y la base real comparten carpeta, borrar en la copia borra capturas reales.
 CAPTURE_DIR = Path(os.environ.get('SAFEVISION_CAPTURE_DIR') or PROJECT_ROOT / 'capturas')

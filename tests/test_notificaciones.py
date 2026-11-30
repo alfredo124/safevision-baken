@@ -11,7 +11,9 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app.core import config, database, notificaciones
+from app.core import config, database
+from app.modules.reglas_lab import notificaciones
+from app.modules.reglas_lab.notificaciones import envios, telegram
 from app.core.security import create_access_token
 from app.main import app
 from app.modules.ai_vision.models import Camera
@@ -62,7 +64,7 @@ class ConfiguracionTest(unittest.TestCase):
 
     def test_apagado_o_sin_token_no_envia_nada(self):
         enviados = Enviados()
-        with mock.patch.object(notificaciones, '_post', enviados):
+        with mock.patch.object(telegram.cliente, '_post', enviados):
             with mock.patch.dict(os.environ, {'TELEGRAM_ACTIVO': 'false', 'TELEGRAM_BOT_TOKEN': '1:A'}):
                 self.assertFalse(notificaciones.enviar_telegram('123', 'hola'))
             with mock.patch.dict(os.environ, {'TELEGRAM_ACTIVO': 'true', 'TELEGRAM_BOT_TOKEN': ''}):
@@ -78,7 +80,7 @@ class EnvioHttpTest(unittest.TestCase):
         respuesta = mock.MagicMock()
         respuesta.__enter__.return_value.read.return_value = json.dumps({'ok': True}).encode()
         with mock.patch('urllib.request.urlopen', return_value=respuesta) as urlopen:
-            self.assertEqual(notificaciones._post('123:ABC', '-100', 'hola'), (True, None))
+            self.assertEqual(telegram.cliente._post('123:ABC', '-100', 'hola'), (True, None))
         pedido, = urlopen.call_args.args
         self.assertEqual(pedido.full_url, 'https://api.telegram.org/bot123:ABC/sendMessage')
         self.assertIn(b'chat_id=-100', pedido.data)
@@ -88,20 +90,20 @@ class EnvioHttpTest(unittest.TestCase):
         error = urllib.error.HTTPError('u', 400, 'Bad Request', {},
                                        io.BytesIO(json.dumps({'description': 'Bad Request: chat not found'}).encode()))
         with mock.patch('urllib.request.urlopen', side_effect=error):
-            self.assertEqual(notificaciones._post('t', 'x', 'hola'), (False, 'HTTP 400: Bad Request: chat not found'))
+            self.assertEqual(telegram.cliente._post('t', 'x', 'hola'), (False, 'HTTP 400: Bad Request: chat not found'))
         with mock.patch('urllib.request.urlopen', side_effect=TimeoutError('timed out')):
-            ok, detalle = notificaciones._post('t', 'x', 'hola')
+            ok, detalle = telegram.cliente._post('t', 'x', 'hola')
             self.assertFalse(ok)
             self.assertIn('timed out', detalle)
 
     def test_reintenta_una_vez_y_registra(self):
-        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(notificaciones.time, 'sleep'):
+        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(telegram.time, 'sleep'):
             enviados = Enviados([(False, 'timeout'), (True, None)])
-            with mock.patch.object(notificaciones, '_post', enviados):
+            with mock.patch.object(telegram.cliente, '_post', enviados):
                 self.assertEqual(notificaciones.enviar_ahora('55', 'hola'), (True, None))
             self.assertEqual(len(enviados.llamadas), 2)
             enviados = Enviados([(False, 'uno'), (False, 'dos')])
-            with mock.patch.object(notificaciones, '_post', enviados), self.assertLogs(notificaciones.logger, 'WARNING'):
+            with mock.patch.object(telegram.cliente, '_post', enviados), self.assertLogs(envios.logger, 'WARNING'):
                 self.assertEqual(notificaciones.enviar_ahora('55', 'hola'), (False, 'dos'))
         with database.SessionLocal() as db:
             ultima = db.query(models.Notificacion).order_by(models.Notificacion.id.desc()).first()
@@ -137,7 +139,7 @@ class AvisosTest(unittest.TestCase):
 
     def _enviar_alertas(self, eventos):
         enviados = Enviados()
-        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(notificaciones, '_post', enviados):
+        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(telegram.cliente, '_post', enviados):
             with database.SessionLocal() as db:
                 codigos = [record_system_fault(db, self.cam, self.lab, e, None, group_seconds=0).code for e in eventos]
             notificaciones.vaciar_laboratorio(self.lab)  # sin esperar los 30 s de agrupación
@@ -182,7 +184,7 @@ class AvisosTest(unittest.TestCase):
             db.add_all([reciente, vieja])
             db.commit()
             enviados = Enviados()
-            with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(notificaciones, '_post', enviados):
+            with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(telegram.cliente, '_post', enviados):
                 avisadas = notificaciones.revisar_sin_validar(db, ahora)
                 self.assertIn('INC-TG-ESC', avisadas)
                 self.assertNotIn('INC-TG-VIEJA', avisadas)  # más de 5 min: antigua, ya no se avisa
@@ -218,7 +220,7 @@ class AvisosTest(unittest.TestCase):
                                         severity='ALTO', occurred_at=ahora - timedelta(minutes=2))])
             db.commit()
             enviados = Enviados()
-            with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(notificaciones, '_post', enviados):
+            with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(telegram.cliente, '_post', enviados):
                 avisadas = notificaciones.revisar_sin_validar(db, ahora)
                 notificaciones.esperar_envios()
                 estado = self.client.get(f'{LAB}/notificaciones', headers=self.admin).json()
@@ -247,7 +249,7 @@ class AvisosTest(unittest.TestCase):
         self.assertEqual(self.client.post(url, headers=self.admin).status_code, 400)  # sin ID guardado
         self.client.patch('/modules/auth_db/users/tg_q', headers=self.admin, json={'telegram_chat_id': '33333'})
         self.assertEqual(self.client.post(url, headers=self.encargado).status_code, 403)
-        with mock.patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': '1:A'}), mock.patch.object(notificaciones.time, 'sleep'),                 mock.patch.object(notificaciones, '_post', Enviados([(False, "Forbidden: bot can't initiate conversation with a user")] * 2)):
+        with mock.patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': '1:A'}), mock.patch.object(telegram.time, 'sleep'),                 mock.patch.object(telegram.cliente, '_post', Enviados([(False, "Forbidden: bot can't initiate conversation with a user")] * 2)):
             datos = self.client.post(url, headers=self.admin).json()
         self.assertFalse(datos['ok'])
         self.assertIn('pulsar Iniciar', datos['error'])
@@ -255,7 +257,7 @@ class AvisosTest(unittest.TestCase):
 
     def test_aviso_de_practica(self):
         enviados = Enviados()
-        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(notificaciones, '_post', enviados):
+        with mock.patch.dict(os.environ, ACTIVO), mock.patch.object(telegram.cliente, '_post', enviados):
             notificaciones.aviso_practica(self.lab, True, 'SES-X', 'Ana')
             notificaciones.esperar_envios()
         self.assertEqual(len(enviados.llamadas), 1)
@@ -272,12 +274,12 @@ class AvisosTest(unittest.TestCase):
         # Prueba: sin token, error claro; con token, dice si llegó o el error de Telegram.
         self.assertEqual(self.client.post(f'{url}/prueba', headers=self.admin).status_code, 400)
         with mock.patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': '1:A', 'TELEGRAM_ACTIVO': 'false'}):
-            with mock.patch.object(notificaciones, '_post', Enviados()):
+            with mock.patch.object(telegram.cliente, '_post', Enviados()):
                 datos = self.client.post(f'{url}/prueba', headers=self.admin).json()
                 self.assertTrue(datos['ok'])
                 self.assertIn('TELEGRAM_ACTIVO', datos['aviso'])
-            with mock.patch.object(notificaciones, '_post', Enviados([(False, 'chat not found')] * 2)), \
-                    mock.patch.object(notificaciones.time, 'sleep'):
+            with mock.patch.object(telegram.cliente, '_post', Enviados([(False, 'chat not found')] * 2)), \
+                    mock.patch.object(telegram.time, 'sleep'):
                 datos = self.client.post(f'{url}/prueba', headers=self.admin).json()
                 self.assertFalse(datos['ok'])
                 self.assertTrue(datos['error'].startswith('chat not found'))

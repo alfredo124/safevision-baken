@@ -5,7 +5,7 @@ Uso (con la práctica ya iniciada en el taller de la cámara):
     python tools/prueba_rostros.py --analizar grabaciones/diagnostico_rostros/prueba_XXXX.jsonl
 
 El PC anuncia cada fase en voz alta. Mientras dura la prueba el servidor guarda cada intento de
-reconocimiento en el registro (ver app/modules/ai_vision/diagnostico_rostros.py); al terminar se
+reconocimiento en el registro (ver app/modules/ai_vision/rostros/diagnostico.py); al terminar se
 desactiva solo y se imprime el análisis por fase. No guarda imágenes.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
-from app.modules.ai_vision.diagnostico_rostros import ARCHIVO_ACTIVO, ARCHIVO_FASE, CARPETA  # noqa: E402
+from app.modules.ai_vision.rostros.diagnostico import ARCHIVO_ACTIVO, ARCHIVO_FASE, CARPETA  # noqa: E402
 
 BD = RAIZ / 'safevison_baken' / 'safevision.db'
 

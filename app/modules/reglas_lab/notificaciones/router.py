@@ -1,17 +1,20 @@
 """Notificaciones por Telegram (Bitácora > Notificaciones, solo el administrador): chat de cada laboratorio,
 mensaje de prueba y registro de los avisos enviados. El token del bot nunca se devuelve: solo se informa si
-está configurado. El envío está en app/core/notificaciones.py."""
+está configurado. El envío está en los demás archivos de este paquete."""
+
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import config, notificaciones
+from app.core import config
 from app.core.bitacora import registrar
+from app.core.database import get_db
 from app.modules.auth_db.dependencies import require_admin
+from app.modules.reglas_lab import notificaciones
 from app.modules.reglas_lab import models
-from app.modules.reglas_lab.comun import as_utc, get_db
+from app.modules.reglas_lab.comun import as_utc
 
 router = APIRouter()
 
@@ -31,7 +34,7 @@ def _estado() -> dict:
     from app.modules.reglas_lab.incidencias.servicio import escalation_seconds
     return {
         'activo': config.telegram_activo(),
-        'activado': config._env_bool('TELEGRAM_ACTIVO', False),
+        'activado': config.env_bool('TELEGRAM_ACTIVO', False),
         'token_configurado': bool(config.telegram_token()),
         'chat_admin': config.telegram_chat_admin() or None,
         'incluir_nombre': config.telegram_incluir_nombre(),

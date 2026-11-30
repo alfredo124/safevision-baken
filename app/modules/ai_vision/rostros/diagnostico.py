@@ -8,6 +8,7 @@ registro (.jsonl) y lo borra al terminar. Mientras está activo se guarda, con l
   - cuadro: personas seguidas y su identidad (2 veces por segundo y cámara).
 No guarda imágenes, solo números.
 """
+
 from __future__ import annotations
 
 import json
@@ -15,7 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from app.core.config import PROJECT_ROOT
+
 CARPETA = PROJECT_ROOT / 'grabaciones' / 'diagnostico_rostros'
 ARCHIVO_ACTIVO = CARPETA / 'activo.txt'
 # Instrucción en curso de la prueba guiada, para mostrarla en la web (cartel, vibración y voz).

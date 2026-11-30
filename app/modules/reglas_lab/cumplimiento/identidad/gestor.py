@@ -1,111 +1,19 @@
-"""Identidad de las personas seguidas durante una práctica (reconocimiento facial).
+"""GestorIdentidad: asocia cada persona seguida (track) a una persona registrada y avisa si se pierde.
+Ver cómo funciona en identidad/__init__.py."""
 
-Cada track_id de ByteTrack puede quedar asociado a una persona registrada. Estados de una persona
-registrada que ya se vio en la práctica:
-
-- IDENTIFICADO: su track está en el cuadro.
-- BUSCANDO: su track desapareció hace menos de `busqueda_segundos`.
-- PERDIDO: pasaron `busqueda_segundos` sin encontrarla (se emite un aviso informativo, no una falta).
-
-Un track sin persona asociada es DESCONOCIDO (visitante, supervisor o quien no pasó por el ingreso).
-Se sigue evaluando igual en cumplimiento de EPP.
-
-No se reconoce en cada cuadro: solo tracks sin identidad, como mucho `intentos_por_segundo` veces por
-segundo en total y una vez cada `segundos_entre_intentos` por track.
-
-El nombre va pegado al seguimiento de la pose: mientras una persona no haya salido de la cámara, el
-reconocimiento facial no puede dar su nombre a otro track (aunque su track falte un momento por una
-oclusión o un cruce). Se considera que salió si su track se perdió tocando un costado de la imagen o si
-lleva más de `buffer_segundos` sin verse (el seguimiento ya no lo recuperará).
-
-Cuando aparece un track nuevo y hay personas BUSCANDO o PERDIDAS, se intenta reasociar en este orden:
-1. rostro (si se ve y se reconoce), 2. posición (aparece cerca de donde se perdió una persona
-buscada), 3. probable (exactamente una persona buscada y un track nuevo). El método queda guardado.
-
-Este módulo no depende de OpenCV ni de la base: el reconocimiento se inyecta como función.
-"""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Mapping, Sequence
 
 from app.modules.reglas_lab.cumplimiento.motor import Box, PersonDetection
+from app.modules.reglas_lab.cumplimiento.motor.geometria import box_center
 
-
-class EstadoIdentidad(str, Enum):
-    IDENTIFICADO = 'IDENTIFICADO'
-    BUSCANDO = 'BUSCANDO'
-    PERDIDO = 'PERDIDO'
-    DESCONOCIDO = 'DESCONOCIDO'
-
-
-METODO_ROSTRO = 'rostro'
-METODO_POSICION = 'posicion'
-METODO_PROBABLE = 'probable'
-
-# reconocer(frame, caja de la persona) -> (persona_id, similitud) o None (sin rostro visible o sin coincidencia)
-Reconocedor = Callable[[object, Box], 'tuple[int, float] | None']
-
-
-@dataclass(frozen=True)
-class ConfigIdentidad:
-    busqueda_segundos: float = 15.0
-    # Un track que falta menos de esto (un cuadro sin detección) no pasa a BUSCANDO.
-    gracia_segundos: float = 1.0
-    intentos_por_segundo: float = 2.0
-    segundos_entre_intentos: float = 1.0
-    # Reasociación por posición: distancia entre centros, relativa a la altura de la persona perdida.
-    distancia_posicion: float = 0.6
-    # Solo poco después de perderla: es un corte del seguimiento y la persona reaparece donde estaba.
-    posicion_segundos: float = 5.0
-    # Descarte ("probable"): el único track nuevo es la persona buscada. Desactivado: en la prueba del
-    # 2026-11-28 dio el nombre a otra persona (quien se perdió seguía en la sala, oculta).
-    probable: bool = False
-    # Verificación por eventos: una vez asignado, el nombre no se vuelve a comparar salvo tras un evento
-    # que puede confundir al seguimiento: dos cajas que se cruzan (al separarse), un track que reaparece o
-    # un nombre dado sin rostro (posición). Entonces se mira el rostro cada `verificacion_intervalo` s hasta
-    # confirmarlo o corregirlo, como mucho `verificacion_intentos` veces (sin rostro visible se mantiene).
-    # Si `confirmaciones_correccion` veces seguidas dice con seguridad que es otra persona, se corrige; si dos
-    # personas se intercambiaron los tracks al cruzarse, se intercambian los nombres.
-    verificacion_intervalo: float = 1.0
-    verificacion_intentos: int = 10
-    # Cruce: dos cajas se solapan en al menos esta fracción del área de la menor.
-    cruce_solape: float = 0.2
-    # Además, verificación periódica cada tantos segundos (0 = solo por eventos).
-    verificar_segundos: float = 0.0
-    # Cupo propio de la verificación (no lo agotan las personas lejanas sin rostro reconocible).
-    verificaciones_por_segundo: float = 1.0
-    # Espera creciente con un track que no muestra un rostro reconocible: se duplica hasta este máximo.
-    espera_max_segundos: float = 8.0
-    confirmaciones_correccion: int = 2
-    # Reconocimientos seguidos de la misma persona en un track antes de asignarla (un acierto suelto
-    # con un rostro pequeño o borroso no basta). Otra persona reinicia la cuenta.
-    confirmaciones: int = 1
-    # Salida de la cámara: el track se perdió a menos de esta fracción del borde, o falta hace más de
-    # buffer_segundos (lo que el seguimiento conserva un track perdido).
-    borde: float = 0.04
-    buffer_segundos: float = 10.0
-
-
-@dataclass(frozen=True)
-class Identidad:
-    """Identidad de un track en este cuadro (lo que se dibuja y lo que lleva la alerta)."""
-    track_id: int
-    estado: EstadoIdentidad
-    persona_id: int | None = None
-    nombre: str | None = None
-    metodo: str | None = None
-    similitud: float | None = None
-
-
-@dataclass(frozen=True)
-class AvisoIdentidad:
-    """Aviso informativo para el encargado (no es una falta de EPP ni crea una incidencia)."""
-    persona_id: int
-    nombre: str
-    tipo: str  # PERDIDO | RECUPERADO
-    timestamp: float
+from .configuracion import ConfigIdentidad
+from .tipos import (
+    AvisoIdentidad, EstadoIdentidad, Identidad, METODO_POSICION, METODO_PROBABLE, METODO_ROSTRO, Reconocedor,
+    ResultadoIdentidad,
+)
 
 
 @dataclass
@@ -136,28 +44,14 @@ class _Track:
     espera: float = 0.0  # segundos entre intentos con este track (crece si nunca muestra un rostro)
 
 
-@dataclass
-class ResultadoIdentidad:
-    por_track: dict[int, Identidad]
-    avisos: list[AvisoIdentidad] = field(default_factory=list)
-
-    def personas(self) -> dict[int, int]:
-        """{track_id: persona_id} de los tracks identificados (para el motor de cumplimiento)."""
-        return {t: i.persona_id for t, i in self.por_track.items() if i.persona_id is not None}
-
-
 def _diagnostico(evento: dict) -> None:
     """Registro de diagnóstico de rostros (solo si tools/prueba_rostros.py lo activó)."""
     try:
-        from app.modules.ai_vision import diagnostico_rostros as diag
+        from app.modules.ai_vision.rostros import diagnostico as diag
         if diag.activo():
             diag.registrar(evento)
     except Exception:  # noqa: BLE001  el diagnóstico nunca afecta a la práctica
         pass
-
-
-def _centro(box: Box) -> tuple[float, float]:
-    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
 
 
 class GestorIdentidad:
@@ -510,10 +404,10 @@ class GestorIdentidad:
             if persona.estado is not EstadoIdentidad.BUSCANDO or now - persona.ultima_vez > self.config.posicion_segundos:
                 continue
             altura = max(1.0, persona.ultima_caja[3] - persona.ultima_caja[1])
-            cx, cy = _centro(persona.ultima_caja)
+            cx, cy = box_center(persona.ultima_caja)
             cercanos = []
             for person in nuevos_para(persona):
-                px, py = _centro(person.box)
+                px, py = box_center(person.box)
                 distancia = ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5 / altura
                 escala = max(1.0, person.box[3] - person.box[1]) / altura
                 # Tamaño parecido: una persona sentada al fondo no hereda el nombre de quien estaba de pie.

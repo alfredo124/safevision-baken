@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.database import SessionLocal  # noqa: E402
 from app.modules.ai_vision.models import Camera  # noqa: E402
-from app.modules.ai_vision.router_cameras import VIDEO_UPLOAD_DIR  # noqa: E402
+from app.modules.ai_vision.camaras.videos import VIDEO_UPLOAD_DIR  # noqa: E402
 from app.modules.ai_vision.video_files import needs_optimization, optimize_video, video_info  # noqa: E402
 
 

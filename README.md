@@ -364,7 +364,7 @@ El script comprueba los tamaños (YuNet ~227 KB, SFace ~37 MB) y rechaza los pun
 bytes que no sirven). Sin estos archivos SafeVision funciona igual, pero la página
 Personas avisa de que el reconocimiento no está disponible.
 
-Parámetros (variables de entorno, valores por defecto en `app/core/config.py`):
+Parámetros (variables de entorno, valores por defecto en `app/core/config/rostros.py`):
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|
@@ -438,22 +438,42 @@ no lo uses sobre datos que quieras conservar.
 - **Registro desde el frontend:** En Monitoreo se pueden registrar cámaras RTSP/HTTP o cargar videos para reproducirlos como streams procesados. Los videos se guardan en `videos/cameras/` y el límite por archivo es 500 MB.
 
 ## Estructura del Backend (Resumen)
-- `app/main.py`: aplicación FastAPI (rutas y CORS).
-- `app/core/`: configuración por variables de entorno, seguridad (JWT), conexión a la base SQLite, permisos y bitácora (`bitacora.py`).
-- `app/modules/auth_db/`: usuarios, roles, inicio de sesión y consulta de la bitácora (`GET /modules/auth_db/activity`, solo administrador).
-- `app/modules/ai_vision/`: cámaras, captura de video, detectores (pose + `best.pt`), capturas enmascaradas.
-- `app/modules/reglas_lab/`: cumplimiento de EPP en los laboratorios, dividido en submódulos con un solo `models.py`:
+Cada archivo hace una sola tarea. Un módulo grande es una carpeta (paquete) y su `__init__.py` explica qué hay en
+cada archivo. En cada carpeta, `router.py` solo une los routers de esa parte (`router_*.py`, uno por recurso);
+la lógica está en `servicio.py`, el formato de las respuestas en `respuestas.py` y los datos de entrada en
+`schemas.py`. Las URL de la API no cambiaron.
+
+- `app/main.py`: aplicación FastAPI (rutas, CORS y lo que se hace al arrancar).
+- `app/core/`: `config/` (variables de entorno por área: red, rostros, análisis, Telegram), seguridad (JWT),
+  `database.py` (conexión SQLite y `get_db`), permisos, bitácora y latido del servidor.
+- `app/modules/auth_db/`: usuarios, roles, inicio de sesión y bitácora (`router_sesion.py`, `router_usuarios.py`,
+  `router_bitacora.py`, `servicio.py`).
+- `app/modules/ai_vision/`: video y cámaras:
+
+  ```
+  ai_vision/
+  ├── services/      procesador de video: modelos.py (preparar modelos), captura.py (abrir cámaras y repartir
+  │                  el video), analisis.py (análisis en la práctica), estado.py, fuentes.py, ajustes.py
+  ├── camaras/       rutas de cámaras: listado, alta, gestión, estado de cada cámara y videos subidos
+  ├── rostros/       reconocimiento facial: modelos.py, comparacion.py, huellas.py, diagnostico.py
+  ├── router_video.py, router_websockets.py   video MJPEG, miniaturas, recuadros en vivo y estación
+  └── detectors.py, performance.py, turnos.py, video_files.py, browser_ingest.py
+  ```
+- `app/modules/reglas_lab/`: cumplimiento de EPP en los laboratorios:
 
   ```
   reglas_lab/
-  ├── models.py          tablas de todo el módulo (compartidas)
-  ├── comun.py           sesión de BD, permisos sobre un laboratorio, fechas UTC, tipos comunes
+  ├── models/            tablas, un archivo por submódulo (laboratorios, practicas, incidencias, personas...)
+  ├── comun.py           permisos sobre un laboratorio, fechas UTC, tipos comunes
   ├── inicializacion.py  crea tablas, añade columnas nuevas y carga el catálogo inicial al arrancar
   ├── router.py          une los routers de los submódulos (/modules/reglas_lab)
-  ├── cumplimiento/      motor.py (¿lleva el EPP cada persona?) y overlay.py (datos para dibujar en el video)
-  ├── laboratorios/      laboratorios, locales, catálogo de EPP, reglas exigidas y reglamentos
-  ├── practicas/         iniciar/finalizar práctica: monitoreo.py (análisis) y sesiones.py (lo guardado)
-  ├── incidencias/       alertas: servicio.py (registro automático y agrupación) y validación
+  ├── cumplimiento/      motor/ (¿lleva el EPP cada persona?), identidad/ (quién es cada persona) y overlay.py
+  ├── laboratorios/      laboratorios, protocolos en PDF, catálogo de EPP, locales y reglamentos
+  ├── practicas/         iniciar/finalizar práctica: monitoreo.py (análisis), sesiones.py, reglas_practica.py,
+  │                      reanudacion.py, participantes.py
+  ├── incidencias/       alertas: servicio.py (registro automático y agrupación), validación y capturas
+  ├── personas/          registro, muestras de rostro y prueba del reconocimiento
+  ├── notificaciones/    Telegram: cliente, cola de envíos, textos, alertas nuevas, sin validar, prácticas
   └── reportes/          reporte SST (reporte.py), emisión y verificación
   ```
 - `tools/`: utilidades (crear administrador, aplicar reglamento, grabar y evaluar detecciones de videos).
